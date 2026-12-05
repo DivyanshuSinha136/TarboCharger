@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 250" width="900" height="250" role="img" aria-label="TcInput ranges: throttle, brake, handbrake, clutch, steer">
+<style>.l{font:600 13px Segoe UI,Arial,sans-serif;fill:#e8ecff}.s{font:11px Segoe UI,Arial,sans-serif;fill:#8d99c9}.tr{fill:#141b34;stroke:#3a4676;stroke-width:2}</style>
+<rect width="900" height="250" rx="18" fill="#0b1020"/>
+<text x="30" y="34" class="l" style="font-size:17px">TcInput ranges</text>
+<text x="30" y="72" class="l">throttle</text><rect class="tr" x="140" y="58" width="300" height="18" rx="9"/><rect x="140" y="58" width="0" height="18" rx="9" fill="#4ade80"><animate attributeName="width" values="0;300;300;40;0" keyTimes="0;.3;.5;.75;1" dur="6s" repeatCount="indefinite"/></rect><text x="455" y="72" class="s">0 .. 1</text>
+<text x="30" y="108" class="l">brake</text><rect class="tr" x="140" y="94" width="300" height="18" rx="9"/><rect x="140" y="94" width="0" height="18" rx="9" fill="#ff4d4d"><animate attributeName="width" values="0;0;0;300;0" keyTimes="0;.4;.6;.8;1" dur="6s" repeatCount="indefinite"/></rect><text x="455" y="108" class="s">0 .. 1</text>
+<text x="30" y="144" class="l">handbrake</text><rect class="tr" x="140" y="130" width="300" height="18" rx="9"/><rect x="140" y="130" width="0" height="18" rx="9" fill="#ff9a2e"><animate attributeName="width" values="0;0;0;0;300;0" keyTimes="0;.5;.7;.8;.9;1" dur="6s" repeatCount="indefinite"/></rect><text x="455" y="144" class="s">0 .. 1</text>
+<text x="30" y="180" class="l">clutch</text><rect class="tr" x="140" y="166" width="300" height="18" rx="9"/><rect x="140" y="166" width="0" height="18" rx="9" fill="#a78bfa"><animate attributeName="width" values="0;0;250;0;0" keyTimes="0;.2;.3;.45;1" dur="6s" repeatCount="indefinite"/></rect><text x="455" y="180" class="s">0 .. 1 (manual)</text>
+<text x="30" y="216" class="l">steer</text><rect class="tr" x="140" y="202" width="300" height="18" rx="9"/><line x1="290" y1="198" x2="290" y2="224" stroke="#8d99c9"/><circle cx="290" cy="211" r="9" fill="#47c1ff"><animate attributeName="cx" values="290;430;290;150;290" dur="6s" repeatCount="indefinite"/></circle><text x="455" y="216" class="s">-1 left .. +1 right</text>
+<g transform="translate(700 125)"><circle r="78" fill="#141b34" stroke="#3a4676" stroke-width="2"/><circle r="12" fill="#3a4676"/>
+<g stroke="#47c1ff" stroke-width="6" stroke-linecap="round"><line x1="-70" y1="0" x2="70" y2="0"/><line x1="0" y1="0" x2="0" y2="68"/><animateTransform attributeName="transform" type="rotate" values="0;100;0;-100;0" dur="6s" repeatCount="indefinite"/></g>
+<text y="100" text-anchor="middle" class="s">steering wheel (steer)</text></g>
+</svg>

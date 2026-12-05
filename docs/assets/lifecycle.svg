@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 220" width="900" height="220" role="img" aria-label="Lifecycle: build spec, validate, init, step loop, read telemetry">
+<style>.b{fill:#141b34;stroke:#3a4676;stroke-width:2}.t{font:600 13px Segoe UI,Arial,sans-serif;fill:#e8ecff;text-anchor:middle}.s{font:11px Segoe UI,Arial,sans-serif;fill:#8d99c9;text-anchor:middle}
+.f{fill:none;stroke:#ff9a2e;stroke-width:3;stroke-dasharray:6 8;animation:d 1s linear infinite}@keyframes d{to{stroke-dashoffset:-14}}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff9a2e"/></marker></defs>
+<rect width="900" height="220" rx="18" fill="#0b1020"/>
+<g class="b"><rect x="20" y="60" width="140" height="64" rx="10"/><rect x="190" y="60" width="140" height="64" rx="10"/><rect x="360" y="60" width="140" height="64" rx="10"/><rect x="530" y="60" width="160" height="64" rx="10"/><rect x="720" y="60" width="160" height="64" rx="10"/></g>
+<text x="90" y="88" class="t">1 Spec</text><text x="90" y="108" class="s">preset / default</text>
+<text x="260" y="88" class="t">2 Validate</text><text x="260" y="108" class="s">tc_spec_validate</text>
+<text x="430" y="88" class="t">3 Init</text><text x="430" y="108" class="s">tc_vehicle_init</text>
+<text x="610" y="88" class="t">4 Step (loop)</text><text x="610" y="108" class="s">vehicle_step / sim_advance</text>
+<text x="800" y="88" class="t">5 Read</text><text x="800" y="108" class="s">tc_telemetry_get</text>
+<path class="f" d="M162 92H186" marker-end="url(#a)"/><path class="f" d="M332 92H356" marker-end="url(#a)"/><path class="f" d="M502 92H526" marker-end="url(#a)"/><path class="f" d="M692 92H716" marker-end="url(#a)"/>
+<path class="f" d="M610 126V160H610" style="display:none"/>
+<path class="f" d="M770 126 V170 H640 V128" marker-end="url(#a)"/>
+<text x="705" y="192" class="s">every frame</text>
+<text x="450" y="30" class="t" style="font-size:16px">Typical lifecycle</text>
+</svg>

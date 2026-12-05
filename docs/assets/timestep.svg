@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 230" width="900" height="230" role="img" aria-label="Fixed timestep with render interpolation">
+<style>.l{font:600 13px Segoe UI,Arial,sans-serif;fill:#e8ecff}.s{font:11px Segoe UI,Arial,sans-serif;fill:#8d99c9}</style>
+<rect width="900" height="230" rx="18" fill="#0b1020"/>
+<text x="30" y="34" class="l" style="font-size:17px">TcSim: fixed physics steps, interpolated rendering</text>
+<g stroke="#3a4676" stroke-width="2"><line x1="40" y1="110" x2="860" y2="110"/></g>
+<g stroke="#ff9a2e" stroke-width="3"><line x1="100" y1="96" x2="100" y2="124"/><line x1="260" y1="96" x2="260" y2="124"/><line x1="420" y1="96" x2="420" y2="124"/><line x1="580" y1="96" x2="580" y2="124"/><line x1="740" y1="96" x2="740" y2="124"/></g>
+<text x="100" y="146" class="s" text-anchor="middle">physics step n-1</text><text x="260" y="146" class="s" text-anchor="middle">n</text><text x="420" y="146" class="s" text-anchor="middle">n+1</text><text x="580" y="146" class="s" text-anchor="middle">n+2</text><text x="740" y="146" class="s" text-anchor="middle">n+3</text>
+<g stroke="#47c1ff" stroke-width="2" stroke-dasharray="3 4"><line x1="40" y1="64" x2="40" y2="110"><animate attributeName="x1" values="40;860" dur="7s" repeatCount="indefinite"/><animate attributeName="x2" values="40;860" dur="7s" repeatCount="indefinite"/></line></g>
+<circle cx="40" cy="64" r="8" fill="#47c1ff"><animate attributeName="cx" values="40;860" dur="7s" repeatCount="indefinite"/></circle>
+<text x="40" y="52" class="s">render frame (alpha = position between two physics states)</text>
+<rect x="100" y="176" width="160" height="14" rx="7" fill="#141b34" stroke="#3a4676"/><rect x="100" y="176" width="0" height="14" rx="7" fill="#ffd23f"><animate attributeName="width" values="0;160;0" dur="3s" repeatCount="indefinite"/></rect>
+<text x="275" y="188" class="s">accumulator fills; each full step runs once, the remainder becomes alpha</text>
+</svg>

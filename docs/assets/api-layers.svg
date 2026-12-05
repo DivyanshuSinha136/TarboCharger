@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" width="900" height="400" role="img" aria-label="API layers: runtime, vehicle, subsystems, foundations">
+<style>.b{fill:#141b34;stroke:#3a4676;stroke-width:2}.t{font:600 13px Segoe UI,Arial,sans-serif;fill:#e8ecff;text-anchor:middle}.h{font:700 10px Segoe UI,Arial,sans-serif;fill:#8d99c9;letter-spacing:2px}
+.p{animation:p 4s ease-in-out infinite}.q{animation-delay:.5s}.r{animation-delay:1s}.s{animation-delay:1.5s}@keyframes p{0%,100%{stroke:#3a4676}50%{stroke:#ffd23f}}
+.f{fill:none;stroke:#ff9a2e;stroke-width:2;stroke-dasharray:5 7;animation:d 1s linear infinite}@keyframes d{to{stroke-dashoffset:-12}}</style>
+<rect width="900" height="400" rx="18" fill="#0b1020"/>
+<text x="30" y="36" class="t" style="font-size:17px;text-anchor:start">API layers (top calls down)</text>
+<text x="30" y="72" class="h">RUNTIME</text>
+<g class="b"><rect class="p" x="130" y="52" width="170" height="36" rx="8"/><rect class="p" x="320" y="52" width="170" height="36" rx="8"/><rect class="p" x="510" y="52" width="170" height="36" rx="8"/><rect class="p" x="700" y="52" width="170" height="36" rx="8"/></g>
+<text x="215" y="75" class="t">sim · TcSim</text><text x="405" y="75" class="t">autopilot · TcPilot</text><text x="595" y="75" class="t">telemetry</text><text x="785" y="75" class="t">presets</text>
+<path class="f" d="M450 94V124"/>
+<text x="30" y="150" class="h">VEHICLE</text>
+<g class="b"><rect class="p q" x="130" y="124" width="740" height="40" rx="8"/></g>
+<text x="500" y="149" class="t">vehicle · TcVehicle · tc_vehicle_init / step / reset · tc_spec_validate</text>
+<path class="f" d="M450 170V200"/>
+<text x="30" y="228" class="h">SUBSYSTEMS</text>
+<g class="b"><rect class="p r" x="130" y="200" width="100" height="40" rx="8"/><rect class="p r" x="240" y="200" width="100" height="40" rx="8"/><rect class="p r" x="350" y="200" width="100" height="40" rx="8"/><rect class="p r" x="460" y="200" width="100" height="40" rx="8"/><rect class="p r" x="570" y="200" width="100" height="40" rx="8"/><rect class="p r" x="680" y="200" width="90" height="40" rx="8"/><rect class="p r" x="780" y="200" width="90" height="40" rx="8"/>
+<rect class="p r" x="130" y="248" width="100" height="40" rx="8"/><rect class="p r" x="240" y="248" width="100" height="40" rx="8"/><rect class="p r" x="350" y="248" width="100" height="40" rx="8"/><rect class="p r" x="460" y="248" width="100" height="40" rx="8"/><rect class="p r" x="570" y="248" width="100" height="40" rx="8"/><rect class="p r" x="680" y="248" width="90" height="40" rx="8"/></g>
+<text x="180" y="225" class="t">engine</text><text x="290" y="225" class="t">clutch</text><text x="400" y="225" class="t">gearbox</text><text x="510" y="225" class="t">diff</text><text x="620" y="225" class="t">drivetrain</text><text x="725" y="225" class="t">brake</text><text x="825" y="225" class="t">aero</text>
+<text x="180" y="273" class="t">tire</text><text x="290" y="273" class="t">suspension</text><text x="400" y="273" class="t">steering</text><text x="510" y="273" class="t">assist</text><text x="620" y="273" class="t">surface</text><text x="725" y="273" class="t">body</text>
+<path class="f" d="M450 294V324"/>
+<text x="30" y="352" class="h">FOUNDATION</text>
+<g class="b"><rect class="p s" x="130" y="324" width="240" height="40" rx="8"/><rect class="p s" x="390" y="324" width="240" height="40" rx="8"/><rect class="p s" x="650" y="324" width="220" height="40" rx="8"/></g>
+<text x="250" y="349" class="t">math</text><text x="510" y="349" class="t">vec · TcVec3 TcMat3 TcQuat</text><text x="760" y="349" class="t">curve · TcCurve</text>
+</svg>
