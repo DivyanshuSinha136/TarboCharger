@@ -13,7 +13,7 @@
 
 **A modular, advanced and mature car physics engine, written in pure KingCobra.**
 
-[Quickstart](#quickstart) · [Features](#features) · [Architecture](#architecture) · [API](#api-tour) · [Presets](#presets) · [Tuning](#tuning-guide) · [Testing](#testing)
+[Installation](#installation) · [Quickstart](#quickstart) · [Features](#features) · [Architecture](#architecture) · [API](#api-tour) · [Presets](#presets) · [Tuning](#tuning-guide) · [Testing](#testing)
 
 </div>
 
@@ -59,6 +59,28 @@ It is a library first: import one file, build a spec (or pick a preset), step th
 
 ---
 
+## Installation
+
+Install the package with the KingCobra package manager:
+
+```bash
+kcs install https://github.com/DivyanshuSinha136/TarboCharger@1.0.0
+```
+
+Then import it from any program:
+
+```kc
+import "tarbocharger.kc";
+```
+
+Works the same on Linux and Windows.
+
+**Downloads.** `kcs` fetches packages with its built-in HTTPS client (KTLS, TLS 1.3) and trusts the system root certificates. Behind a proxy, set `KCS_USE_CURL=1` to use curl. For a private certificate authority, set `KCS_CA_FILE=/path/to/ca.pem`.
+
+**Installed copy.** `kcs install` does not include `tests/`. To run the test suite, clone the repository and run `kcs test` there.
+
+---
+
 ## Quickstart
 
 ```bash
@@ -70,7 +92,8 @@ kcs test       # run the whole test suite
 import "tarbocharger.kc";
 
 fn main() -> int {
-    var spec = tc_preset_sports_rwd();
+    var spec: TcVehicleSpec;
+    tc_preset_sports_rwd(&spec);
     var env: TcEnv; tc_env_default(&env);
 
     var v: TcVehicle;
