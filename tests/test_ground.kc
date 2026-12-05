@@ -1,0 +1,43 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn bump(x: float, z: float) -> float { return 0.5 * sin(x * 0.5) + 0.0 * z; }
+fn main() -> int {
+    var env: TcEnv; tc_env_default(&env);
+    var h: TcGroundHit;
+    tc_ground_query(&env.ground, 3.0, -4.0, &h);
+    tcheck_near(h.height, 0.0, 1e-12, "flat height"); tcheck_near(h.normal.y, 1.0, 1e-12, "flat normal"); tcheck(h.surface == TC_SURF_ASPHALT, "default surface");
+    tc_ground_set_slope(&env.ground, 0.2, 0.0);
+    tc_ground_query(&env.ground, 10.0, 0.0, &h);
+    tcheck_near(h.height, 2.0, 1e-12, "slope height");
+    tcheck_near(h.normal.x, -0.2 / tc_sqrt(1.04), 1e-9, "slope normal tilts back"); tcheck_near(tc_v3_len(h.normal), 1.0, 1e-12, "unit normal");
+    tc_ground_flat(&env.ground, 1.0, TC_SURF_GRAVEL);
+    tcheck(tc_ground_add_patch(&env.ground, 10.0, 10.0, 0.0, 0.0, TC_SURF_ICE), "add patch (corners given in any order)");
+    tc_ground_add_patch(&env.ground, 2.0, 2.0, 4.0, 4.0, TC_SURF_WET);
+    tc_ground_query(&env.ground, 5.0, 5.0, &h); tcheck(h.surface == TC_SURF_ICE, "inside patch");
+    tc_ground_query(&env.ground, 3.0, 3.0, &h); tcheck(h.surface == TC_SURF_WET, "newest patch wins");
+    tc_ground_query(&env.ground, 50.0, 50.0, &h); tcheck(h.surface == TC_SURF_GRAVEL, "outside patches");
+    tcheck_near(h.height, 1.0, 1e-12, "base height");
+    for (i in 0..30) { tc_ground_add_patch(&env.ground, 0.0, 0.0, 1.0, 1.0, TC_SURF_SAND); }
+    tcheck(env.ground.npatch == TC_PATCH_MAX, "patch capacity");
+    tc_ground_flat(&env.ground, 0.0, TC_SURF_ASPHALT);
+    tc_ground_set_heightfield(&env.ground, bump);
+    tc_ground_query(&env.ground, 0.0, 0.0, &h);
+    tcheck_near(h.normal.x, -0.25 / tc_sqrt(1.0625), 1e-3, "heightfield normal from finite differences");
+    tcheck_near(tc_ground_height(&env.ground, 3.14159265, 0.0), 0.5, 1e-6, "heightfield height");
+    // surfaces
+    tcheck(env.surfaces.s[TC_SURF_ICE].grip < env.surfaces.s[TC_SURF_ASPHALT].grip, "ice slipperier than asphalt");
+    tcheck(env.surfaces.s[TC_SURF_SAND].rolling > env.surfaces.s[TC_SURF_ASPHALT].rolling, "sand has more rolling resistance");
+    // ray cast onto a slope from a level body
+    tc_env_default(&env); tc_ground_set_slope(&env.ground, 0.0, 0.0);
+    var b: TcBody; tc_body_init(&b, 1000.0, tc_v3(1.0, 1.0, 1.0)); b.pos = tc_v3(0.0, 0.7, 0.0);
+    var c: TcWheelContact;
+    tc_susp_raycast(&env.ground, &b, tc_v3(1.0, 0.0, 0.7), 0.5, 0.3, &c);
+    tcheck(c.hit, "ray hits"); tcheck_near(c.len, 0.4, 1e-9, "suspension length on flat ground = height - radius");
+    tcheck_near(c.point.y, 0.0, 1e-9, "contact point on the ground");
+    b.pos.y = 2.0; tc_susp_raycast(&env.ground, &b, tc_v3(1.0, 0.0, 0.7), 0.5, 0.3, &c);
+    tcheck(!c.hit, "airborne: no hit"); tcheck_near(c.len, 0.5, 1e-12, "airborne length = s_max");
+    tc_ground_set_slope(&env.ground, 0.3, 0.0); b.pos.y = 0.7;
+    tc_susp_raycast(&env.ground, &b, tc_v3(1.0, 0.0, 0.7), 0.6, 0.3, &c);
+    tcheck(c.hit, "slope hit"); tcheck_near(c.point.y, 0.3 * c.point.x, 1e-6, "contact point lies on the slope plane");
+    return tcheck_done();
+}

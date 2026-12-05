@@ -1,0 +1,27 @@
+// Rough ground: a heightfield with hills, a gravel patch and an ice patch. The rally car drives over it at 80 km/h.
+import "tarbocharger.kc";
+
+fn hills(x: float, z: float) -> float { return 0.35 * sin(x * 0.08) + 0.12 * sin(x * 0.45 + z * 0.3); }
+
+fn main() -> int {
+    var sp: TcVehicleSpec; tc_preset_rally_awd(&sp);
+    var env: TcEnv; tc_env_default(&env);
+    tc_ground_set_heightfield(&env.ground, hills);
+    tc_ground_add_patch(&env.ground, 100.0, -20.0, 170.0, 20.0, TC_SURF_GRAVEL);
+    tc_ground_add_patch(&env.ground, 220.0, -20.0, 260.0, 20.0, TC_SURF_ICE);
+    var v: TcVehicle; tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 80.0 / 3.6); var t: TcTelemetry;
+    var air = 0; var airborne_steps = 0;
+    for (i in 0..2200) {
+        tc_pilot_drive_to(&pl, &v, v.body.pos.x + 40.0, 0.0, 0.01, &inp);
+        tc_vehicle_step(&v, &inp, &env, 0.01); tc_telemetry_get(&v, &t);
+        if (t.on_ground == 0) { airborne_steps++; }
+        if (i % 250 == 0) {
+            printf("x=%6.1f m  %-12s %5.1f km/h  pitch %+5.1f  roll %+5.1f  wheels down %d\n", v.body.pos.x, t.surface[0] >= 0 ? tc_surface_name(&env.surfaces, t.surface[0]) : "air", t.speed_kph,
+                   tc_rad_to_deg(t.pitch), tc_rad_to_deg(t.roll), t.on_ground);
+        }
+        if (v.body.pos.x > 300.0) { break; }
+    }
+    printf("distance %.0f m, airborne for %.2f s, healthy=%d\n", v.odometer, airborne_steps as float * 0.01, tc_vehicle_healthy(&v) as int);
+    return air;
+}

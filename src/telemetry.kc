@@ -1,0 +1,68 @@
+// TarboCharger -- telemetry.kc : a flat snapshot of everything interesting about a vehicle, plus text/CSV output.
+import "vehicle.kc";
+
+struct TcTelemetry {
+    time: float,
+    speed: float, speed_kph: float, speed_mph: float, forward_speed: float, lateral_speed: float,
+    rpm: float, gear: int, throttle: float, engine_torque: float, power_kw: float,
+    boost: float, spool: float, wastegate: float, bov_open: bool, limiter: bool,
+    clutch_engage: float, clutch_slip: float,
+    g_long: float, g_lat: float, g_vert: float,          // accelerometer-style (g): +long = accelerating, +lat = toward the right
+    yaw: float, pitch: float, roll: float,                // rad
+    yaw_rate: float, body_slip: float,                    // rad/s, rad (angle between heading and velocity)
+    steer_angle: float,                                   // rad at the wheels (positive = left)
+    wheel_angle: float,                                   // rad of steering wheel rotation (positive = clockwise = right)
+    ffb: float,                                           // force-feedback torque at the steering wheel (N*m, sign: + resists a right turn)
+    slip_ratio: float[4], slip_angle: float[4], load: float[4], wheel_rpm: float[4],
+    tire_temp: float[4], brake_temp: float[4], tire_wear: float[4], suspension: float[4],
+    surface: int[4],
+    tc_active: bool, esc_active: bool, abs_active: bool,
+    on_ground: int,
+    downforce: float, drag: float,
+    body_contact: bool,
+}
+fn tc_telemetry_get(v: *TcVehicle, t: *TcTelemetry) {
+    t->time = v->time;
+    let vl = tc_body_dir_to_local(&v->body, v->body.vel);
+    t->speed = tc_v3_len(v->body.vel); t->speed_kph = tc_ms_to_kph(t->speed); t->speed_mph = tc_ms_to_mph(t->speed);
+    t->forward_speed = vl.x; t->lateral_speed = vl.z;
+    t->rpm = v->eng.rpm; t->gear = v->gbox.gear; t->throttle = v->eng.throttle_eff; t->engine_torque = v->eng.torque;
+    t->power_kw = tc_vehicle_engine_power(v) / 1000.0;
+    t->boost = v->eng.boost; t->spool = v->eng.spool; t->wastegate = v->eng.wastegate; t->bov_open = v->eng.bov_open; t->limiter = v->eng.limiter_active;
+    t->clutch_engage = v->clutch_engage; t->clutch_slip = v->clutch_slip;
+    let al = tc_body_dir_to_local(&v->body, tc_v3(v->accel.x, v->accel.y + TC_G, v->accel.z));   // specific force: a - g
+    t->g_long = al.x / TC_G; t->g_lat = al.z / TC_G; t->g_vert = al.y / TC_G;
+    t->yaw = tc_q_yaw(v->body.rot); t->pitch = tc_q_pitch(v->body.rot); t->roll = tc_q_roll(v->body.rot);
+    t->yaw_rate = tc_vehicle_yaw_rate(v);
+    t->body_slip = t->speed > 1.0 ? atan2(vl.z, tc_absf(vl.x)) : 0.0;
+    t->steer_angle = v->steer.angle;
+    t->wheel_angle = -v->steer.angle / v->spec.steer.max_angle * 0.5 * v->spec.steer.lock_to_lock;
+    t->ffb = -(v->wheels[0].tire.mz + v->wheels[1].tire.mz);
+    var any_abs = false;
+    for (i in 0..4) {
+        let w = &v->wheels[i];
+        t->slip_ratio[i] = w->tire.kappa; t->slip_angle[i] = w->tire.alpha; t->load[i] = w->susp.force;
+        t->wheel_rpm[i] = tc_rads_to_rpm(w->tire.omega); t->tire_temp[i] = w->tire.temp; t->brake_temp[i] = v->brakes.temp[i];
+        t->tire_wear[i] = w->tire.wear; t->suspension[i] = w->susp.compression;
+        t->surface[i] = w->contact.hit ? w->contact.surface : -1;
+        if (v->brakes.abs_active[i] != 0) { any_abs = true; }
+    }
+    t->tc_active = v->assist.tc_active; t->esc_active = v->assist.esc_active; t->abs_active = any_abs;
+    t->on_ground = tc_vehicle_wheels_on_ground(v);
+    t->downforce = v->aero.downforce_front + v->aero.downforce_rear; t->drag = v->aero.drag;
+    t->body_contact = v->body_contact;
+}
+fn tc_telemetry_print(t: *TcTelemetry) {
+    printf("t=%6.2f  %6.1f km/h  %5.0f rpm  gear %2d  boost %4.2f bar  g %+5.2f/%+5.2f  yaw %+6.2f rad/s  slip %+5.1f deg  steer %+5.1f deg%s%s%s\n",
+           t->time, t->speed_kph, t->rpm, t->gear, t->boost, t->g_long, t->g_lat, t->yaw_rate, tc_rad_to_deg(t->body_slip), tc_rad_to_deg(t->steer_angle),
+           t->tc_active ? "  [TC]" : "", t->esc_active ? "  [ESC]" : "", t->abs_active ? "  [ABS]" : "");
+}
+fn tc_telemetry_csv_header() {
+    printf("time,speed_kph,rpm,gear,throttle,boost_bar,g_long,g_lat,yaw_rate,body_slip_deg,steer_deg,fl_load,fr_load,rl_load,rr_load,fl_slip,fr_slip,rl_slip,rr_slip\n");
+}
+fn tc_telemetry_csv_row(t: *TcTelemetry) {
+    printf("%.3f,%.2f,%.0f,%d,%.2f,%.3f,%.3f,%.3f,%.4f,%.2f,%.2f,",
+           t->time, t->speed_kph, t->rpm, t->gear, t->throttle, t->boost, t->g_long, t->g_lat, t->yaw_rate, tc_rad_to_deg(t->body_slip), tc_rad_to_deg(t->steer_angle));
+    printf("%.0f,%.0f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+           t->load[0], t->load[1], t->load[2], t->load[3], t->slip_ratio[0], t->slip_ratio[1], t->slip_ratio[2], t->slip_ratio[3]);
+}

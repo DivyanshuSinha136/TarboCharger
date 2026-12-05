@@ -1,0 +1,78 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+// steady-state helper: run the tire at constant conditions long enough for the relaxation to settle
+fn settle(s: *TcTireSpec, st: *TcTireState, fz: float, vlon: float, vlat: float, kappa: float, grip: float) {
+    tc_tire_init(st, s, 20.0); st->temp = s->temp_opt;
+    st->omega = vlon * (1.0 + kappa) / s->radius;
+    for (i in 0..800) { tc_tire_step(s, st, fz, vlon, vlat, grip, 1.0, 0.0, 20.0, 0.002); st->omega = vlon * (1.0 + kappa) / s->radius; }
+}
+fn main() -> int {
+    var s: TcTireSpec; tc_tire_spec_default(&s); s.thermal = false;
+    var st: TcTireState;
+    // longitudinal: zero at zero slip, rises to a peak near kappa 0.1, then falls; odd symmetry
+    settle(&s, &st, 4000.0, 30.0, 0.0, 0.0, 1.0); tcheck_near(st.fx, 0.0, 1.0, "no slip -> no force");
+    var best = 0.0; var kbest = 0.0;
+    for (i in 1..40) {
+        let k = 0.01 * i as float;
+        settle(&s, &st, 4000.0, 30.0, 0.0, k, 1.0);
+        if (st.fx > best) { best = st.fx; kbest = k; }
+    }
+    tcheck_between(best / 4000.0, 1.0, 1.15, "peak longitudinal mu");
+    tcheck_between(kbest, 0.06, 0.2, "peak slip ratio");
+    settle(&s, &st, 4000.0, 30.0, 0.0, 0.3, 1.0); let fp = st.fx;
+    settle(&s, &st, 4000.0, 30.0, 0.0, -0.3, 1.0); tcheck_near(st.fx, -fp, 1.0, "longitudinal force is odd in slip");
+    tcheck(fp < best, "force falls past the peak");
+    // lateral: force opposes the slip, peaks near 8-10 deg, odd symmetry, aligning torque positive for positive alpha
+    best = 0.0; var abest = 0.0;
+    for (i in 1..30) {
+        let a = tc_deg_to_rad(0.5 * i as float);
+        settle(&s, &st, 4000.0, 30.0, 30.0 * tan(a), 0.0, 1.0);
+        if (-st.fy > best) { best = -st.fy; abest = a; }
+    }
+    tcheck_between(best / 4000.0, 0.9, 1.1, "peak lateral mu"); tcheck_between(tc_rad_to_deg(abest), 5.0, 14.0, "peak slip angle (deg)");
+    settle(&s, &st, 4000.0, 30.0, 3.0, 0.0, 1.0);
+    tcheck(st.fy < 0.0, "sliding right -> force to the left"); tcheck(st.mz > 0.0, "self-aligning torque resists the slip");
+    let fy1 = st.fy;
+    settle(&s, &st, 4000.0, 30.0, -3.0, 0.0, 1.0); tcheck_near(st.fy, -fy1, 1.0, "lateral force is odd");
+    // slip stiffness is positive and sensible
+    settle(&s, &st, 4000.0, 30.0, 30.0 * tan(tc_deg_to_rad(1.0)), 0.0, 1.0);
+    tcheck_between(-st.fy / tc_deg_to_rad(1.0) / 4000.0 * tc_deg_to_rad(1.0) * 4000.0, 800.0, 1500.0, "cornering stiffness ~ 1 kN per degree");
+    // load sensitivity: mu falls with load, force still rises
+    settle(&s, &st, 2000.0, 30.0, 0.0, 0.12, 1.0); let m_low = st.fx / 2000.0; let f_low = st.fx;
+    settle(&s, &st, 8000.0, 30.0, 0.0, 0.12, 1.0); let m_high = st.fx / 8000.0;
+    tcheck(m_high < m_low, "friction coefficient drops with load"); tcheck(st.fx > f_low, "but total force still rises");
+    // combined slip: the friction circle holds, lateral force collapses at lock-up
+    settle(&s, &st, 4000.0, 30.0, 30.0 * tan(0.12), 0.0, 1.0); let fy_pure = -st.fy;
+    settle(&s, &st, 4000.0, 30.0, 30.0 * tan(0.12), -0.12, 1.0);
+    tcheck(-st.fy < fy_pure, "braking at peak slip reduces cornering force");
+    tcheck(tc_sqrt(st.fx * st.fx + st.fy * st.fy) <= 4000.0 * s.lon_d * 1.02 + 1.0, "combined force stays inside the friction circle");
+    settle(&s, &st, 4000.0, 30.0, 30.0 * tan(0.12), -1.0, 1.0); tcheck(-st.fy < 0.45 * fy_pure, "locked wheel has little side force");
+    // surface grip scales the force
+    settle(&s, &st, 4000.0, 30.0, 0.0, 0.12, 0.5); let half = st.fx;
+    settle(&s, &st, 4000.0, 30.0, 0.0, 0.12, 1.0); tcheck_near(half / st.fx, 0.5, 0.03, "half grip -> half force");
+    // standstill: a slow creep builds a spring-like restoring force (static friction), and it is bounded by mu*Fz
+    tc_tire_init(&st, &s, 20.0); st.temp = s.temp_opt;
+    for (i in 0..100) { tc_tire_step(&s, &st, 4000.0, 0.0, 0.02, 1.0, 1.0, 0.0, 20.0, 0.002); }
+    tcheck(st.fy < -100.0, "standstill creep produces a restoring force");
+    for (i in 0..2000) { tc_tire_step(&s, &st, 4000.0, 0.0, 1.0, 1.0, 1.0, 0.0, 20.0, 0.002); }
+    tcheck(-st.fy <= 4000.0 * 1.1, "static friction bounded by the friction limit");
+    // airborne tire produces nothing
+    tc_tire_step(&s, &st, 0.0, 20.0, 1.0, 1.0, 1.0, 0.0, 20.0, 0.002);
+    tcheck(st.fx == 0.0 && st.fy == 0.0 && !st.contact, "no load, no force");
+    // rolling resistance
+    settle(&s, &st, 4000.0, 30.0, 0.0, 0.0, 1.0); tcheck_between(st.rr_torque / s.radius / 4000.0, 0.011, 0.03, "rolling resistance coefficient");
+    // implicit stiffness is non-negative
+    tcheck(st.dfx_domega >= 0.0, "wheel damping term >= 0");
+    // thermal: heating under sliding, grip window, wear
+    var t2: TcTireSpec = s; t2.thermal = true;
+    tc_tire_init(&st, &t2, 20.0); let t0 = st.temp;
+    for (i in 0..2000) { st.omega = 30.0 / t2.radius * 1.2; tc_tire_step(&t2, &st, 4000.0, 30.0, 4.0, 1.0, 1.0, 0.0, 20.0, 0.002); }
+    tcheck(st.temp > t0 + 1.0, "sliding heats the tire"); tcheck(st.wear > 0.0, "sliding wears the tire");
+    var cold: TcTireState; var hot: TcTireState; var opt: TcTireState;
+    tc_tire_init(&cold, &t2, 20.0); tc_tire_init(&opt, &t2, 20.0); tc_tire_init(&hot, &t2, 20.0);
+    cold.temp = 20.0; opt.temp = t2.temp_opt; hot.temp = 160.0;
+    tcheck(tc_tire_grip(&t2, &cold, 4000.0) < tc_tire_grip(&t2, &opt, 4000.0), "cold tire grips less");
+    tcheck(tc_tire_grip(&t2, &hot, 4000.0) < tc_tire_grip(&t2, &opt, 4000.0), "overheated tire grips less");
+    opt.wear = 0.8; tcheck(tc_tire_grip(&t2, &opt, 4000.0) < 0.9, "worn tire grips less");
+    return tcheck_done();
+}

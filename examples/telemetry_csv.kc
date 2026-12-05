@@ -1,0 +1,20 @@
+// Dump a telemetry CSV (pipe to a file and plot it): a figure-of-eight at moderate speed in the sports coupe.
+//   kcs run examples/telemetry_csv.kc > lap.csv
+import "tarbocharger.kc";
+
+fn main() -> int {
+    var sp: TcVehicleSpec; tc_preset_sports_rwd(&sp);
+    var env: TcEnv; tc_env_default(&env);
+    var v: TcVehicle; tc_vehicle_init(&v, &sp, &env, 30.0, 0.0, TC_HALF_PI);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 16.0); var t: TcTelemetry;
+    tc_telemetry_csv_header();
+    var left = true;
+    for (i in 0..4000) {
+        // two circles of 30 m radius touching at the origin: left-hand circle, then right-hand circle
+        if (left) { tc_pilot_circle(&pl, &v, 0.0, 0.0, 30.0, true, 0.01, &inp); if (i > 600 && v.body.pos.x < 1.0 && v.body.pos.z < 0.0) { left = false; } }
+        else { tc_pilot_circle(&pl, &v, 0.0, -60.0, 30.0, false, 0.01, &inp); }
+        tc_vehicle_step(&v, &inp, &env, 0.01);
+        if (i % 5 == 0) { tc_telemetry_get(&v, &t); tc_telemetry_csv_row(&t); }
+    }
+    return 0;
+}

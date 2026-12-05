@@ -1,0 +1,123 @@
+// TarboCharger -- tire.kc : Pacejka "Magic Formula" tire with load sensitivity, combined slip, relaxation length (transient
+// slip, true static friction at standstill), self-aligning torque, rolling resistance, temperature and wear.
+//   slip ratio kappa  = (omega*R - v_lon) / |v_lon|        (positive: wheel faster than the road -> forward force)
+//   slip angle alpha  = atan(v_lat / |v_lon|)              (positive: sliding to the right -> force to the left)
+import "math.kc";
+
+struct TcTireSpec {
+    radius: float, width: float,
+    inertia: float,                 // wheel + tire + brake disc spin inertia (kg*m^2)
+    fz0: float,                     // nominal load the coefficients refer to (N)
+    lon_b: float, lon_c: float, lon_d: float, lon_e: float,   // longitudinal stiffness/shape/peak mu/curvature
+    lat_b: float, lat_c: float, lat_d: float, lat_e: float,
+    load_sens: float,               // peak mu loss per unit of (Fz/Fz0 - 1)
+    relax_lon: float, relax_lat: float,   // relaxation lengths (m)
+    rr0: float, rr_v2: float,       // rolling resistance coefficient = rr0 + rr_v2 * v^2
+    align_trail: float,             // pneumatic trail at zero slip (m)
+    thermal: bool,                  // simulate temperature and wear
+    temp_opt: float, temp_range: float,   // deg C of best grip, and the half-width of the grip window
+    heat_cap: float,                // J/K
+    heat_frac: float,               // fraction of friction power that heats the tire
+    cool_base: float, cool_speed: float,  // W/K, and W/K per m/s of airflow
+    wear_rate: float,               // wear (0..1) per joule of friction work
+}
+struct TcTireState {
+    omega: float,                   // spin speed (rad/s)
+    kappa: float, alpha: float,     // instantaneous slip (kappa floored at low speed)
+    kappa_f: float, alpha_f: float, // relaxed (transient) slip that drives the forces; alpha_f ~ tan(alpha)
+    fx: float, fy: float, mz: float,// forces on the car in the wheel frame: fx forward, fy to the RIGHT, mz about the ground normal
+    fz: float,
+    vlon: float, vlat: float,
+    rr_torque: float,               // rolling resistance torque magnitude (N*m)
+    dfx_domega: float,              // N per rad/s (>=0), for the implicit wheel update
+    util: float,                    // force utilisation 0..1 (1 = at the limit of grip)
+    temp: float, wear: float, grip: float,   // grip = overall friction scale used last step
+    contact: bool,
+}
+fn tc_tire_spec_default(s: *TcTireSpec) {      // a 225/45 R17 road tire
+    s->radius = 0.32; s->width = 0.225; s->inertia = 1.3; s->fz0 = 4000.0;
+    s->lon_b = 12.0; s->lon_c = 1.6; s->lon_d = 1.05; s->lon_e = 0.1;
+    s->lat_b = 12.0; s->lat_c = 1.35; s->lat_d = 1.0; s->lat_e = -0.5;
+    s->load_sens = 0.12; s->relax_lon = 0.15; s->relax_lat = 0.30;
+    s->rr0 = 0.012; s->rr_v2 = 5.0e-6; s->align_trail = 0.035;
+    s->thermal = true; s->temp_opt = 85.0; s->temp_range = 70.0; s->heat_cap = 9000.0; s->heat_frac = 0.5;
+    s->cool_base = 8.0; s->cool_speed = 1.0; s->wear_rate = 5.0e-8;
+}
+fn tc_tire_init(st: *TcTireState, s: *TcTireSpec, ambient: float) {
+    st->omega = 0.0; st->kappa = 0.0; st->alpha = 0.0; st->kappa_f = 0.0; st->alpha_f = 0.0;
+    st->fx = 0.0; st->fy = 0.0; st->mz = 0.0; st->fz = 0.0; st->vlon = 0.0; st->vlat = 0.0; st->rr_torque = 0.0;
+    st->dfx_domega = 0.0; st->util = 0.0; st->temp = ambient + 0.35 * (s->temp_opt - ambient); st->wear = 0.0; st->grip = 1.0; st->contact = false;
+}
+// Magic Formula (unit peak): sin(C atan(Bx - E(Bx - atan(Bx))))
+fn tc_mf(b: float, c: float, e: float, x: float) -> float {
+    let bx = b * x;
+    return sin(c * atan(bx - e * (bx - atan(bx))));
+}
+// peak friction scale at load fz (load sensitivity x temperature x wear)
+fn tc_tire_grip(s: *TcTireSpec, st: *TcTireState, fz: float) -> float {
+    var g = tc_clampf(1.0 - s->load_sens * (fz / s->fz0 - 1.0), 0.5, 1.4);
+    if (s->thermal) {
+        let u = (st->temp - s->temp_opt) / s->temp_range;
+        g *= 1.0 - 0.3 * tc_minf(1.0, u * u);
+        g *= 1.0 - 0.35 * tc_sat(st->wear);
+    }
+    return g;
+}
+// pure longitudinal force (N) at slip kappa for an already-computed grip scale; used for the stiffness estimate too
+fn tc_tire_fx_pure(s: *TcTireSpec, fz: float, grip: float, stiff: float, kappa: float) -> float {
+    return s->lon_d * grip * fz * tc_mf(s->lon_b * stiff, s->lon_c, s->lon_e, kappa);
+}
+fn tc_tire_step(s: *TcTireSpec, st: *TcTireState, fz: float, vlon: float, vlat: float,
+                surf_grip: float, surf_stiff: float, surf_roll: float, ambient: float, dt: float) {
+    let vx = tc_absf(vlon);
+    st->vlon = vlon; st->vlat = vlat;
+    let r = s->radius;
+    let vsx = st->omega * r - vlon;
+    st->kappa = vsx / tc_maxf(vx, 1.0);
+    st->alpha = atan2(vlat, tc_maxf(vx, 1.0));
+    if (fz <= 1.0) {                       // in the air: forget the transient state, no forces
+        st->fz = 0.0; st->fx = 0.0; st->fy = 0.0; st->mz = 0.0; st->rr_torque = 0.0; st->dfx_domega = 0.0; st->util = 0.0; st->contact = false;
+        st->kappa_f *= 0.9; st->alpha_f *= 0.9;
+        if (s->thermal) { st->temp += (ambient - st->temp) * tc_sat(s->cool_base * 2.0 * dt / s->heat_cap); }
+        return;
+    }
+    st->contact = true; st->fz = fz;
+    // transient slip: exact at standstill (spring-like), implicit so it is stable at any speed
+    st->kappa_f = tc_clampf((st->kappa_f + dt * vsx / s->relax_lon) / (1.0 + dt * vx / s->relax_lon), -2.0, 2.0);
+    st->alpha_f = tc_clampf((st->alpha_f + dt * vlat / s->relax_lat) / (1.0 + dt * vx / s->relax_lat), -2.0, 2.0);
+    let grip = tc_tire_grip(s, st, fz) * surf_grip;
+    st->grip = grip;
+    let al = atan(st->alpha_f);
+    let kf = st->kappa_f;
+    let mux = s->lon_d * grip * fz;
+    let muy = s->lat_d * grip * fz;
+    var fx0 = mux * tc_mf(s->lon_b * surf_stiff, s->lon_c, s->lon_e, kf);
+    var fy0 = muy * tc_mf(s->lat_b * surf_stiff, s->lat_c, s->lat_e, al);       // opposes slip: force on car = -fy0
+    // combined slip: each force is weakened by the other slip (Pacejka-style weighting functions)
+    let gxa = cos(0.9 * atan(8.0 * tc_absf(st->alpha_f)));
+    let gyk = cos(0.9 * atan(6.0 * tc_absf(kf)));
+    fx0 *= gxa; fy0 *= gyk;
+    // friction circle safety clamp
+    let ux = fx0 / (mux + 1.0e-9); let uy = fy0 / (muy + 1.0e-9);
+    var u = tc_sqrt(ux * ux + uy * uy);
+    if (u > 1.0) { fx0 /= u; fy0 /= u; u = 1.0; }
+    st->fx = fx0; st->fy = -fy0; st->util = u;
+    // pneumatic trail shrinks to zero as the tire saturates
+    let trail = s->align_trail * cos(atan(6.0 * tc_absf(st->alpha_f)));
+    st->mz = -trail * st->fy;
+    // stiffness for the implicit wheel update: dFx/dkappa * dkappa_f/domega
+    let dk = 0.01;
+    let slope = tc_maxf(0.0, (tc_tire_fx_pure(s, fz, grip, surf_stiff, kf + dk) - tc_tire_fx_pure(s, fz, grip, surf_stiff, kf)) / dk) * gxa;
+    st->dfx_domega = slope * (dt * r / s->relax_lon) / (1.0 + dt * vx / s->relax_lon);
+    st->rr_torque = fz * (s->rr0 + surf_roll + s->rr_v2 * vlon * vlon) * r;
+    if (s->thermal) {
+        let power = tc_absf(st->fx * vsx) + tc_absf(st->fy * vlat);
+        let cool = (s->cool_base + s->cool_speed * vx) * (st->temp - ambient);
+        st->temp += (s->heat_frac * power - cool) * dt / s->heat_cap;
+        st->wear = tc_sat(st->wear + s->wear_rate * power * dt);
+    }
+}
+// quick helper: largest lateral acceleration (in g) this tire set can sustain on a surface with the given grip
+fn tc_tire_peak_lat_mu(s: *TcTireSpec, fz: float, surf_grip: float) -> float {
+    return s->lat_d * surf_grip * tc_clampf(1.0 - s->load_sens * (fz / s->fz0 - 1.0), 0.5, 1.4);
+}

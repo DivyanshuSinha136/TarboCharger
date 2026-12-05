@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 340" width="420" height="340" role="img" aria-label="Animated tire friction circle">
+<rect width="420" height="340" rx="18" fill="#0b1020"/>
+<text x="210" y="30" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="600" fill="#e8ecff">Combined-slip friction circle</text>
+<g transform="translate(210 185)">
+<circle r="110" fill="#141b34" stroke="#3a4676" stroke-width="2"/><circle r="55" fill="none" stroke="#2a3358" stroke-dasharray="3 5"/>
+<line x1="-125" x2="125" stroke="#2a3358"/><line y1="-125" y2="125" stroke="#2a3358"/>
+<text x="0" y="-116" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#8d99c9">accel</text>
+<text x="0" y="136" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#8d99c9">brake</text>
+<text x="132" y="4" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#8d99c9">lat</text>
+<path id="tr" d="M0 -80 A80 80 0 0 1 80 0 A80 80 0 0 1 0 80 A80 80 0 0 1 -80 0 A80 80 0 0 1 0 -80" fill="none" stroke="#47c1ff" stroke-opacity=".35" stroke-width="2"/>
+<g><line x1="0" y1="0" x2="0" y2="0" stroke="#ff9a2e" stroke-width="3"/>
+<circle r="8" fill="#ffd23f"><animateMotion dur="6s" repeatCount="indefinite" path="M0 -80 A80 80 0 0 1 80 0 A80 80 0 0 1 0 80 A80 80 0 0 1 -80 0 A80 80 0 0 1 0 -80"/></circle>
+<circle r="8" fill="#ff9a2e" opacity=".0"/></g>
+<circle r="110" fill="none" stroke="#ff4d4d" stroke-width="3" stroke-dasharray="690" stroke-dashoffset="0"><animate attributeName="stroke-opacity" values=".2;1;.2" dur="3s" repeatCount="indefinite"/></circle>
+</g>
+<text x="210" y="326" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#8d99c9">Fx and Fy share one grip budget (circle clamp)</text>
+</svg>

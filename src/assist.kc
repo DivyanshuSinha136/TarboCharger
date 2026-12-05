@@ -1,0 +1,72 @@
+// TarboCharger -- assist.kc : electronic aids. Traction control (throttle cut on driven-wheel slip) and
+// stability control (ESC: brakes one wheel to pull the yaw rate toward what the steering asks for).
+import "math.kc";
+
+struct TcAssistSpec {
+    tc: bool,
+    tc_slip: float,          // driven wheel slip ratio where TC starts cutting
+    tc_gain: float,          // throttle fraction removed per unit of excess slip
+    tc_min_factor: float,    // lowest throttle factor TC may impose
+    esc: bool,
+    esc_threshold: float,    // yaw-rate error (rad/s) where ESC starts
+    esc_gain: float,         // brake demand per rad/s of error beyond the threshold
+    esc_max_brake: float,    // 0..1
+    esc_us_gradient: float,  // understeer gradient of the car model (s^2/m^2 scale: 0.002 = neutral/mild)
+    esc_min_speed: float,    // m/s
+}
+struct TcAssistState {
+    tc_factor: float,        // throttle multiplier 0..1
+    tc_active: bool,
+    esc_active: bool,
+    esc_brake: float[4],     // brake demand per wheel (0 FL, 1 FR, 2 RL, 3 RR)
+    yaw_target: float,       // rad/s the ESC aims for
+    yaw_error: float,
+    esc_throttle: float,     // throttle multiplier from ESC
+}
+fn tc_assist_default(a: *TcAssistSpec) {
+    a->tc = true; a->tc_slip = 0.15; a->tc_gain = 7.0; a->tc_min_factor = 0.15;
+    a->esc = true; a->esc_threshold = 0.10; a->esc_gain = 3.0; a->esc_max_brake = 0.7; a->esc_us_gradient = 0.002; a->esc_min_speed = 6.0;
+}
+fn tc_assist_off(a: *TcAssistSpec) { tc_assist_default(a); a->tc = false; a->esc = false; }
+fn tc_assist_init(s: *TcAssistState) {
+    s->tc_factor = 1.0; s->tc_active = false; s->esc_active = false; s->yaw_target = 0.0; s->yaw_error = 0.0; s->esc_throttle = 1.0;
+    for (i in 0..4) { s->esc_brake[i] = 0.0; }
+}
+// max_slip: the largest positive slip ratio among driven wheels
+fn tc_assist_traction(a: *TcAssistSpec, s: *TcAssistState, max_slip: float, dt: float) {
+    if (!a->tc) { s->tc_factor = 1.0; s->tc_active = false; return; }
+    let excess = max_slip - a->tc_slip;
+    var target = 1.0;
+    if (excess > 0.0) { target = tc_maxf(a->tc_min_factor, 1.0 - a->tc_gain * excess); }
+    if (target < s->tc_factor) { s->tc_factor = tc_approach(s->tc_factor, target, 25.0 * dt); }
+    else { s->tc_factor = tc_approach(s->tc_factor, target, 5.0 * dt); }
+    s->tc_active = s->tc_factor < 0.97;
+}
+// steer_angle: centre front angle (yaw-positive = left). vx: forward speed. yaw_rate about the vehicle's up axis (positive = left).
+fn tc_assist_esc(a: *TcAssistSpec, s: *TcAssistState, steer_angle: float, vx: float, yaw_rate: float, wheelbase: float, mu_g: float, dt: float) {
+    var want0 = 0.0; var want1 = 0.0; var want2 = 0.0; var want3 = 0.0;
+    s->esc_active = false;
+    if (a->esc && vx > a->esc_min_speed) {
+        var r_des = vx * steer_angle / (wheelbase * (1.0 + a->esc_us_gradient * vx * vx));
+        let r_max = 0.9 * mu_g * TC_G / vx;
+        r_des = tc_clampf(r_des, -r_max, r_max);
+        let e = yaw_rate - r_des;
+        s->yaw_target = r_des; s->yaw_error = e;
+        if (tc_absf(e) > a->esc_threshold) {
+            let demand = tc_minf(a->esc_max_brake, a->esc_gain * (tc_absf(e) - a->esc_threshold));
+            let oversteer = e * r_des >= 0.0;           // yaw faster than asked (or no turn asked)
+            if (e > 0.0) { if (oversteer) { want1 = demand; } else { want3 = demand; } }
+            else { if (oversteer) { want0 = demand; } else { want2 = demand; } }
+            s->esc_active = true;
+        }
+    } else { s->yaw_target = 0.0; s->yaw_error = 0.0; }
+    let up = 8.0 * dt; let dn = 6.0 * dt;
+    var w: float[4] = [want0, want1, want2, want3];
+    var total = 0.0;
+    for (i in 0..4) {
+        let k = s->esc_brake[i];
+        s->esc_brake[i] = w[i] > k ? tc_minf(w[i], k + up) : tc_maxf(w[i], k - dn);
+        total += s->esc_brake[i];
+    }
+    s->esc_throttle = tc_clampf(1.0 - 0.8 * total, 0.2, 1.0);
+}

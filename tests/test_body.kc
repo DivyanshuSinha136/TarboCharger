@@ -1,0 +1,33 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn main() -> int {
+    var b: TcBody; tc_body_init(&b, 1000.0, tc_box_inertia(1000.0, 4.0, 1.4, 1.8));
+    // free fall
+    for (i in 0..1000) { tc_body_clear(&b); tc_body_add_force(&b, tc_v3(0.0, -b.mass * TC_G, 0.0)); tc_body_integrate(&b, 0.001); }
+    tcheck_near(b.vel.y, -TC_G, 1e-6, "free fall velocity");
+    tcheck_near(b.pos.y, -0.5 * TC_G, 0.01, "free fall distance");
+    // a force at an offset point makes torque and acceleration
+    tc_body_init(&b, 1000.0, tc_v3(500.0, 500.0, 500.0));
+    tc_body_add_force_at(&b, tc_v3(0.0, 0.0, 100.0), tc_v3(2.0, 0.0, 0.0));
+    tcheck_near(b.torque.y, -200.0, 1e-9, "torque = r x F");
+    tcheck_near(b.force.z, 100.0, 1e-9, "force accumulates");
+    tc_body_clear(&b); tcheck_near(tc_v3_len(b.force) + tc_v3_len(b.torque), 0.0, 0.0, "clear");
+    // torque-free spin conserves kinetic energy and angular momentum magnitude
+    tc_body_init(&b, 1000.0, tc_box_inertia(1000.0, 4.0, 1.4, 1.8));
+    b.angvel = tc_v3(0.2, 1.0, 0.3);
+    let e0 = tc_body_kinetic_energy(&b);
+    let l0 = tc_v3_len(tc_v3_mul(b.inertia, tc_body_dir_to_local(&b, b.angvel)));
+    for (i in 0..20000) { tc_body_clear(&b); tc_body_integrate(&b, 0.0005); }
+    tcheck_near(tc_body_kinetic_energy(&b) / e0, 1.0, 1e-3, "energy conserved");
+    tcheck_near(tc_v3_len(tc_v3_mul(b.inertia, tc_body_dir_to_local(&b, b.angvel))) / l0, 1.0, 2e-3, "angular momentum conserved");
+    // point velocity
+    tc_body_init(&b, 10.0, tc_v3(1.0, 1.0, 1.0)); b.vel = tc_v3(1.0, 0.0, 0.0); b.angvel = tc_v3(0.0, 2.0, 0.0);
+    let pv = tc_body_point_vel(&b, tc_v3(0.0, 0.0, 1.0));       // w x r = (0,2,0) x (0,0,1) = (2,0,0)
+    tcheck_near(pv.x, 3.0, 1e-12, "point velocity");
+    // local/world transforms
+    b.rot = tc_q_from_euler(0.4, 0.0, 0.0); b.pos = tc_v3(1.0, 2.0, 3.0);
+    let p = tc_body_to_world(&b, tc_v3(1.0, 0.0, 0.0)); let back = tc_body_to_local(&b, p);
+    tcheck_near(back.x, 1.0, 1e-12, "world/local roundtrip");
+    tcheck_near(tc_v3_dist(p, b.pos), 1.0, 1e-12, "distance preserved");
+    return tcheck_done();
+}

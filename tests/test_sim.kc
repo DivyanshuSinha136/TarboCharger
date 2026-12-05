@@ -1,0 +1,37 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn main() -> int {
+    var env: TcEnv; tc_env_default(&env); var sp: TcVehicleSpec; tc_preset_hatchback(&sp);
+    var v: TcVehicle; tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0);
+    var sim: TcSim; tc_sim_init(&sim, 100.0, &v);
+    var inp: TcInput; tc_input_zero(&inp); inp.throttle = 1.0;
+    tcheck(tc_sim_advance(&sim, &v, &inp, &env, 0.004) == 0, "less than one step: nothing runs");
+    tcheck(tc_sim_advance(&sim, &v, &inp, &env, 0.004) == 0, "still accumulating");
+    tcheck(tc_sim_advance(&sim, &v, &inp, &env, 0.004) == 1, "one step after 12 ms at 100 Hz");
+    tcheck_near(sim.alpha, 0.2, 1e-6, "interpolation factor is the leftover fraction");
+    tcheck(tc_sim_advance(&sim, &v, &inp, &env, 0.035) == 3, "catches up with whole steps");
+    tcheck_near(v.time, 0.04, 1e-9, "vehicle time advanced by the whole steps only");
+    tcheck(tc_sim_advance(&sim, &v, &inp, &env, 5.0) == sim.max_steps, "a long hitch is capped (no spiral of death)");
+    // the same input in one big step or many small ones reaches (nearly) the same state: fixed step = deterministic
+    var v2: TcVehicle; tc_vehicle_init(&v2, &sp, &env, 0.0, 0.0, 0.0); var s2: TcSim; tc_sim_init(&s2, 100.0, &v2);
+    for (i in 0..100) { tc_sim_advance(&s2, &v2, &inp, &env, 0.01); }
+    var v3: TcVehicle; tc_vehicle_init(&v3, &sp, &env, 0.0, 0.0, 0.0); var s3: TcSim; tc_sim_init(&s3, 100.0, &v3);
+    for (i in 0..50) { tc_sim_advance(&s3, &v3, &inp, &env, 0.02); }
+    tcheck(v2.body.pos.x == v3.body.pos.x && v2.eng.omega == v3.eng.omega, "frame rate does not change the result when the step is fixed");
+    // render interpolation lies between the previous and the current state
+    let p = tc_sim_render_pos(&s2, &v2); tcheck(p.x <= v2.body.pos.x + 1e-12 && p.x >= s2.prev_pos.x - 1e-12, "render position between states");
+    tcheck_near(tc_q_yaw(tc_sim_render_rot(&s2, &v2)), 0.0, 1e-3, "render rotation");
+    // shift requests fire exactly once even when several steps run in one advance
+    var vs: TcVehicle; sp.gearbox.auto = false; tc_vehicle_init(&vs, &sp, &env, 0.0, 0.0, 0.0); var ss: TcSim; tc_sim_init(&ss, 100.0, &vs);
+    var i2: TcInput; tc_input_zero(&i2); i2.shift_up = true;
+    tc_sim_advance(&ss, &vs, &i2, &env, 0.05); for (i in 0..40) { tc_sim_advance(&ss, &vs, &i2, &env, 0.01); i2.shift_up = false; }
+    tcheck(vs.gbox.gear == 2, "one shift request = one gear");
+    // input filter: rate limited, speed sensitive, self-centring
+    var f: TcInputFilter; tc_input_filter_default(&f); var raw: TcInput; var out: TcInput; tc_input_zero(&raw); raw.throttle = 1.0; raw.steer = 1.0;
+    tc_input_filter_apply(&f, &raw, &out, 0.0, 0.05);
+    tcheck(out.throttle < 0.5 && out.throttle > 0.0, "throttle ramps up"); tcheck(out.steer < 0.5 && out.steer > 0.0, "steering ramps up");
+    var slow = f.steer; var f2: TcInputFilter; tc_input_filter_default(&f2); tc_input_filter_apply(&f2, &raw, &out, 60.0, 0.05); tcheck(f2.steer < slow, "steering is slower at speed");
+    for (i in 0..100) { tc_input_filter_apply(&f, &raw, &out, 0.0, 0.05); } tcheck_near(out.steer, 1.0, 1e-9, "reaches full lock"); tcheck_near(out.throttle, 1.0, 1e-9, "reaches full throttle");
+    raw.steer = 0.0; raw.throttle = 0.0; for (i in 0..100) { tc_input_filter_apply(&f, &raw, &out, 0.0, 0.05); } tcheck(out.steer == 0.0 && out.throttle == 0.0, "returns to centre");
+    return tcheck_done();
+}

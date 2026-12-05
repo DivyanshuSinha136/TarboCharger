@@ -1,0 +1,85 @@
+// TarboCharger -- gearbox.kc : gearbox with final drive, shift sequence and an automatic shift map.
+// gear: -1 reverse, 0 neutral, 1..n forward.  A shift opens the clutch (torque interrupt), swaps the gear mid-way, then closes it.
+import "math.kc";
+
+const TC_GEARS_MAX = 8;
+const TC_GEAR_NONE = -100;   // "no gear request" for TcInput.gear_select
+
+struct TcGearboxSpec {
+    n: int,
+    ratio: float[TC_GEARS_MAX],
+    reverse: float,
+    final_drive: float,
+    efficiency: float,       // 0..1 driveline efficiency
+    shift_time: float,       // s
+    auto: bool,              // automatic shifting
+    auto_clutch: bool,       // clutch actuated automatically (rpm based) instead of by TcInput.clutch
+    up_rpm_full: float, up_rpm_light: float,       // upshift rpm at full / light throttle
+    down_rpm_full: float, down_rpm_light: float,   // downshift rpm at full / light throttle
+    min_hold: float,         // s between automatic shifts
+}
+struct TcGearbox { gear: int, pending: int, shift_timer: float, hold: float }
+
+fn tc_gearbox_default(g: *TcGearboxSpec) {
+    g->n = 5;
+    g->ratio[0] = 3.60; g->ratio[1] = 2.10; g->ratio[2] = 1.45; g->ratio[3] = 1.05; g->ratio[4] = 0.82;
+    g->reverse = 3.40; g->final_drive = 3.90; g->efficiency = 0.92; g->shift_time = 0.25;
+    g->auto = true; g->auto_clutch = true;
+    g->up_rpm_full = 6200.0; g->up_rpm_light = 3200.0; g->down_rpm_full = 2800.0; g->down_rpm_light = 1300.0; g->min_hold = 0.8;
+}
+fn tc_gearbox_init(s: *TcGearbox) { s->gear = 1; s->pending = 1; s->shift_timer = 0.0; s->hold = 0.0; }
+
+fn tc_gearbox_gear_ratio(g: *TcGearboxSpec, gear: int) -> float {     // signed, including final drive; 0 in neutral
+    if (gear == 0) { return 0.0; }
+    if (gear < 0) { return -g->reverse * g->final_drive; }
+    if (gear > g->n) { return 0.0; }
+    return g->ratio[gear - 1] * g->final_drive;
+}
+fn tc_gearbox_ratio(g: *TcGearboxSpec, s: *TcGearbox) -> float { return tc_gearbox_gear_ratio(g, s->gear); }
+fn tc_gearbox_shifting(s: *TcGearbox) -> bool { return s->shift_timer > 0.0; }
+// begin a shift to `gear`; false when invalid, already there, or busy
+fn tc_gearbox_request(g: *TcGearboxSpec, s: *TcGearbox, gear: int) -> bool {
+    if (gear < -1 || gear > g->n || gear == s->gear || s->shift_timer > 0.0) { return false; }
+    s->pending = gear; s->shift_timer = g->shift_time; s->hold = g->min_hold;
+    if (g->shift_time <= 0.0) { s->gear = gear; s->shift_timer = 0.0; }
+    return true;
+}
+// 0..1 clutch factor imposed by the shift sequence (1 when not shifting)
+fn tc_gearbox_shift_factor(g: *TcGearboxSpec, s: *TcGearbox) -> float {
+    if (s->shift_timer <= 0.0 || g->shift_time <= 0.0) { return 1.0; }
+    return tc_sat((0.35 - s->shift_timer / g->shift_time) / 0.35);
+}
+// rpm_wheel: engine rpm the current gear would have if the clutch were locked (from wheel speed)
+fn tc_gearbox_update(g: *TcGearboxSpec, s: *TcGearbox, rpm_wheel: float, rpm_limit: float, throttle: float, up: bool, down: bool, gear_select: int, dt: float) {
+    if (s->shift_timer > 0.0) {
+        s->shift_timer -= dt;
+        if (s->pending != s->gear && s->shift_timer <= 0.5 * g->shift_time) { s->gear = s->pending; }
+        if (s->shift_timer < 0.0) { s->shift_timer = 0.0; s->gear = s->pending; }
+    }
+    if (s->hold > 0.0) { s->hold -= dt; }
+    if (s->shift_timer > 0.0) { return; }
+    if (gear_select != TC_GEAR_NONE) {
+        var want = gear_select;
+        if (g->auto && want > 0 && s->gear > 0) { want = s->gear; }     // "D" keeps the current forward gear
+        if (want > g->n) { want = g->n; }
+        tc_gearbox_request(g, s, want);
+        return;
+    }
+    if (up && s->gear < g->n && s->gear >= 0) { tc_gearbox_request(g, s, s->gear + 1); return; }
+    if (down && s->gear > 1) { tc_gearbox_request(g, s, s->gear - 1); return; }
+    if (down && s->gear == 1) { tc_gearbox_request(g, s, 0); return; }
+    if (up && s->gear == 0) { tc_gearbox_request(g, s, 1); return; }
+    if (!g->auto || s->gear < 1 || s->hold > 0.0) { return; }
+    let th = tc_sat(throttle);
+    let up_rpm = tc_lerp(g->up_rpm_light, g->up_rpm_full, th);
+    let dn_rpm = tc_lerp(g->down_rpm_light, g->down_rpm_full, th);
+    if (s->gear < g->n && rpm_wheel > up_rpm) {
+        let after = rpm_wheel * g->ratio[s->gear] / g->ratio[s->gear - 1];
+        let dn_after = tc_lerp(g->down_rpm_light, g->down_rpm_full, th);
+        if (after > dn_after + 300.0 || rpm_wheel >= rpm_limit * 0.97) { tc_gearbox_request(g, s, s->gear + 1); return; }
+    }
+    if (s->gear > 1 && rpm_wheel < dn_rpm) {
+        let after = rpm_wheel * g->ratio[s->gear - 2] / g->ratio[s->gear - 1];
+        if (after < rpm_limit * 0.92) { tc_gearbox_request(g, s, s->gear - 1); return; }
+    }
+}

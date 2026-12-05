@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" width="900" height="330" role="img" aria-label="Simulation pipeline: input, steering, engine, clutch, gearbox, differential, tires, suspension, rigid body">
+<style>
+.b{fill:#141b34;stroke:#3a4676;stroke-width:2}.t{font:600 14px Segoe UI,Helvetica,Arial,sans-serif;fill:#e8ecff;text-anchor:middle}.s{font:11px Segoe UI,Helvetica,Arial,sans-serif;fill:#8d99c9;text-anchor:middle}
+.f{fill:none;stroke:#ff9a2e;stroke-width:3;stroke-dasharray:6 8;animation:d 1s linear infinite}.r{fill:none;stroke:#47c1ff;stroke-width:3;stroke-dasharray:6 8;animation:d 1s linear infinite}
+@keyframes d{to{stroke-dashoffset:-14}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff9a2e"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#47c1ff"/></marker></defs>
+<rect width="900" height="330" rx="18" fill="#0b1020"/>
+<text x="450" y="34" class="t" style="font-size:17px">One physics step  ·  tc_vehicle_step</text>
+<g class="b"><rect x="30" y="70" width="120" height="56" rx="10"/><rect x="190" y="70" width="120" height="56" rx="10"/><rect x="350" y="70" width="120" height="56" rx="10"/><rect x="510" y="70" width="120" height="56" rx="10"/><rect x="670" y="70" width="120" height="56" rx="10"/></g>
+<text x="90" y="95" class="t">Input</text><text x="90" y="113" class="s">pedals · steering</text>
+<text x="250" y="95" class="t">Assists</text><text x="250" y="113" class="s">ABS · TC · ESC</text>
+<text x="410" y="95" class="t">Engine</text><text x="410" y="113" class="s">curve · turbo · idle</text>
+<text x="570" y="95" class="t">Clutch + Gearbox</text><text x="570" y="113" class="s">implicit solve</text>
+<text x="730" y="95" class="t">Differentials</text><text x="730" y="113" class="s">open · LSD · Torsen</text>
+<path class="f" d="M150 98H186" marker-end="url(#a)"/><path class="f" d="M310 98H346" marker-end="url(#a)"/><path class="f" d="M470 98H506" marker-end="url(#a)"/><path class="f" d="M630 98H666" marker-end="url(#a)"/>
+<g class="b"><rect x="670" y="210" width="120" height="56" rx="10"/><rect x="510" y="210" width="120" height="56" rx="10"/><rect x="350" y="210" width="120" height="56" rx="10"/><rect x="190" y="210" width="120" height="56" rx="10"/><rect x="30" y="210" width="120" height="56" rx="10"/></g>
+<text x="730" y="235" class="t">Wheels + Tires</text><text x="730" y="253" class="s">Pacejka tires</text>
+<text x="570" y="235" class="t">Suspension</text><text x="570" y="253" class="s">raycast · ARB</text>
+<text x="410" y="235" class="t">Aero + Brakes</text><text x="410" y="253" class="s">downforce · fade</text>
+<text x="250" y="235" class="t">Rigid Body</text><text x="250" y="253" class="s">6-DOF · quaternion</text>
+<text x="90" y="235" class="t">Telemetry</text><text x="90" y="253" class="s">HUD · CSV</text>
+<path class="f" d="M730 126V206" marker-end="url(#a)"/>
+<path class="r" d="M668 238H634" marker-end="url(#a2)"/><path class="r" d="M508 238H474" marker-end="url(#a2)"/><path class="r" d="M348 238H314" marker-end="url(#a2)"/><path class="r" d="M188 238H154" marker-end="url(#a2)"/>
+<text x="450" y="296" class="s" style="font-size:13px"><tspan fill="#ff9a2e">■ torque</tspan>  flows to the wheels       <tspan fill="#47c1ff">■ force</tspan>  flows back into the chassis  ·  substeps ≤ 2 ms</text>
+</svg>

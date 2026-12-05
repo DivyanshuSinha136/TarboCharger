@@ -1,0 +1,76 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn solve(ds: *TcDrivetrainSpec, w0: float, w1: float, w2: float, w3: float, shaft_in: float, out: *TcDriveOut) {
+    var cl: TcClutchSpec; tc_clutch_default(&cl); cl.max_torque = 1.0e6;      // never slips: isolate the splits
+    var wh: TcDriveWheel[4];
+    wh[0].omega = w0; wh[1].omega = w1; wh[2].omega = w2; wh[3].omega = w3;
+    for (i in 0..4) { wh[i].inertia = 1.5; wh[i].load = 0.0; }
+    // engine speed locked to the wheels through ratio 10
+    let wds = 0.0;
+    var n = 0; var sw = 0.0; for (i in 0..4) { if (tc_drivetrain_driven(ds, i)) { n++; sw += wh[i].omega; } }
+    let _ = wds;
+    tc_drivetrain_solve(ds, &cl, 10.0, 1.0, 1.0, 10.0 * sw / n as float, shaft_in, 0.2, &wh[0], 0.001, out);
+}
+fn main() -> int {
+    // ---- gearbox
+    var g: TcGearboxSpec; tc_gearbox_default(&g); g.auto = false; var gb: TcGearbox; tc_gearbox_init(&gb);
+    tcheck(gb.gear == 1, "starts in first");
+    tcheck_near(tc_gearbox_ratio(&g, &gb), g.ratio[0] * g.final_drive, 1e-12, "first gear ratio incl. final drive");
+    tcheck(tc_gearbox_request(&g, &gb, 2), "request accepted"); tcheck(!tc_gearbox_request(&g, &gb, 3), "no new request while shifting");
+    tcheck(tc_gearbox_shifting(&gb), "shifting");
+    tcheck_near(tc_gearbox_shift_factor(&g, &gb), 0.0, 1e-9, "clutch open at the start of a shift");
+    var t = 0.0; while (t < g.shift_time + 0.05) { tc_gearbox_update(&g, &gb, 3000.0, 7000.0, 0.5, false, false, TC_GEAR_NONE, 0.005); t += 0.005; }
+    tcheck(gb.gear == 2 && !tc_gearbox_shifting(&gb), "shift completes into second"); tcheck_near(tc_gearbox_shift_factor(&g, &gb), 1.0, 1e-12, "clutch closed again");
+    tc_gearbox_update(&g, &gb, 3000.0, 7000.0, 0.5, false, true, TC_GEAR_NONE, 0.005); for (i in 0..100) { tc_gearbox_update(&g, &gb, 3000.0, 7000.0, 0.5, false, false, TC_GEAR_NONE, 0.005); }
+    tcheck(gb.gear == 1, "manual downshift request");
+    tc_gearbox_update(&g, &gb, 3000.0, 7000.0, 0.5, false, false, -1, 0.005); for (i in 0..100) { tc_gearbox_update(&g, &gb, 3000.0, 7000.0, 0.5, false, false, TC_GEAR_NONE, 0.005); }
+    tcheck(gb.gear == -1 && tc_gearbox_ratio(&g, &gb) < 0.0, "reverse has a negative ratio");
+    tc_gearbox_update(&g, &gb, 0.0, 7000.0, 0.0, false, false, 0, 0.005); for (i in 0..100) { tc_gearbox_update(&g, &gb, 0.0, 7000.0, 0.0, false, false, TC_GEAR_NONE, 0.005); }
+    tcheck(gb.gear == 0 && tc_gearbox_ratio(&g, &gb) == 0.0, "neutral transmits nothing");
+    // automatic shift map
+    g.auto = true; tc_gearbox_init(&gb); gb.hold = 0.0;
+    tc_gearbox_update(&g, &gb, 6500.0, 7000.0, 1.0, false, false, TC_GEAR_NONE, 0.005); tcheck(gb.pending == 2, "auto upshifts at high rpm");
+    for (i in 0..200) { tc_gearbox_update(&g, &gb, 1500.0, 7000.0, 0.2, false, false, TC_GEAR_NONE, 0.01); }
+    tcheck(gb.gear == 1, "auto downshifts at low rpm");
+    var gb2: TcGearbox; tc_gearbox_init(&gb2); tc_gearbox_update(&g, &gb2, 1800.0, 7000.0, 0.3, false, false, TC_GEAR_NONE, 0.005); tcheck(gb2.pending == 1, "no shift in the comfortable band");
+    // ---- clutch
+    var cl: TcClutchSpec; tc_clutch_default(&cl);
+    tcheck_near(tc_clutch_auto(&cl, 500.0, 0.5), 0.0, 1e-12, "released below the bite point"); tcheck_near(tc_clutch_auto(&cl, 9000.0, 0.5), 1.0, 1e-12, "engaged at high rpm");
+    // ---- differentials: torque split and conservation
+    var ds: TcDrivetrainSpec; tc_drivetrain_default(&ds, TC_DRIVE_RWD); var out: TcDriveOut;
+    solve(&ds, 0.0, 0.0, 40.0, 40.0, 100.0, &out);
+    tcheck_near(out.wheel_torque[2] + out.wheel_torque[3], out.shaft_torque, 1e-6, "torque is conserved at the diff");
+    tcheck_near(out.wheel_torque[2], out.wheel_torque[3], 1e-6, "open diff splits 50/50"); tcheck_near(out.wheel_torque[0], 0.0, 1e-12, "RWD: front wheels get nothing");
+    tc_drivetrain_default(&ds, TC_DRIVE_FWD); solve(&ds, 40.0, 40.0, 0.0, 0.0, 100.0, &out);
+    tcheck(out.wheel_torque[0] > 0.0 && out.wheel_torque[2] == 0.0, "FWD drives the front");
+    tc_drivetrain_default(&ds, TC_DRIVE_AWD); solve(&ds, 40.0, 40.0, 40.0, 40.0, 100.0, &out);
+    tcheck_near(out.wheel_torque[0] + out.wheel_torque[1] + out.wheel_torque[2] + out.wheel_torque[3], out.shaft_torque, 1e-6, "AWD torque conserved");
+    tcheck_near((out.wheel_torque[0] + out.wheel_torque[1]) / out.shaft_torque, 0.4, 1e-6, "centre split 40/60");
+    // spinning inside wheel: open sends equal torque; locked/LSD/torsen move torque to the slower wheel; viscous does too
+    tc_drivetrain_default(&ds, TC_DRIVE_RWD); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out); let open_a = out.wheel_torque[2]; let open_b = out.wheel_torque[3];
+    tcheck_near(open_a, open_b, 1e-6, "open diff ignores the speed difference");
+    tc_diff_locked(&ds.diff_rear); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out);
+    tcheck(out.wheel_torque[3] > out.wheel_torque[2] + 1.0, "locked diff pushes torque to the slow wheel");
+    tcheck_near(out.wheel_torque[2] + out.wheel_torque[3], out.shaft_torque, 1e-6, "locked diff conserves torque");
+    tc_diff_lsd(&ds.diff_rear, 50.0, 0.4, 0.2); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out);
+    tcheck(out.wheel_torque[3] > out.wheel_torque[2], "LSD biases to the slow wheel"); let lsd_bias = out.wheel_torque[3] - out.wheel_torque[2];
+    tc_diff_lsd(&ds.diff_rear, 50.0, 0.8, 0.2); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out);
+    tcheck(out.wheel_torque[3] - out.wheel_torque[2] > lsd_bias, "more power ramp, more bias");
+    tc_diff_lsd(&ds.diff_rear, 50.0, 0.4, 0.2); solve(&ds, 0.0, 0.0, 60.0, 40.0, -200.0, &out);
+    tcheck(tc_absf(out.wheel_torque[3] - out.wheel_torque[2]) < lsd_bias + 1.0, "coast ramp is gentler than power ramp");
+    tc_diff_torsen(&ds.diff_rear, 3.0); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out);
+    tcheck(out.wheel_torque[3] / tc_maxf(out.wheel_torque[2], 1e-6) <= 3.01, "Torsen bias ratio is respected"); tcheck(out.wheel_torque[3] > out.wheel_torque[2], "Torsen biases to the slow wheel");
+    tc_diff_viscous(&ds.diff_rear, 5.0); solve(&ds, 0.0, 0.0, 60.0, 40.0, 200.0, &out);
+    tcheck(out.wheel_torque[3] > out.wheel_torque[2], "viscous coupling biases to the slow wheel");
+    // clutch: engine torque is transmitted (locked), and capacity limits it when slipping
+    var cl2: TcClutchSpec; tc_clutch_default(&cl2); cl2.max_torque = 120.0;
+    var wh: TcDriveWheel[4]; for (i in 0..4) { wh[i].omega = 20.0; wh[i].inertia = 5.0; wh[i].load = 0.0; }
+    tc_drivetrain_default(&ds, TC_DRIVE_RWD);
+    tc_drivetrain_solve(&ds, &cl2, 10.0, 1.0, 1.0, 400.0, 300.0, 0.2, &wh[0], 0.001, &out);
+    tcheck_near(out.clutch_torque, 120.0, 1.0, "slipping clutch transmits exactly its capacity");
+    tcheck_near(out.shaft_torque, 1200.0, 10.0, "shaft torque = clutch torque x ratio");
+    tcheck(out.engine_omega > 400.0, "engine over-revs when the clutch slips under load");
+    tc_drivetrain_solve(&ds, &cl2, 10.0, 1.0, 0.0, 400.0, 300.0, 0.2, &wh[0], 0.001, &out);
+    tcheck_near(out.clutch_torque, 0.0, 1e-12, "released clutch transmits nothing"); tcheck_near(out.engine_omega, 400.0 + 0.001 * 300.0 / 0.2, 1e-9, "free engine accelerates freely");
+    return tcheck_done();
+}

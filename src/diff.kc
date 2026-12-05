@@ -1,0 +1,55 @@
+// TarboCharger -- diff.kc : open, locked, clutch-pack LSD, Torsen-style and viscous differentials.
+// A differential splits input torque between outputs A and B. The coupling torque between the outputs is solved
+// implicitly, so even a locked differential is stable at any time step.
+import "math.kc";
+
+const TC_DIFF_OPEN = 0;
+const TC_DIFF_LOCKED = 1;
+const TC_DIFF_LSD = 2;       // clutch pack: preload + power/coast ramps
+const TC_DIFF_TORSEN = 3;    // torque-bias ratio
+const TC_DIFF_VISCOUS = 4;   // coupling proportional to speed difference
+
+struct TcDiffSpec {
+    kind: int,
+    split: float,        // share of input torque to output A before coupling (0.5 left/right; front share for a centre diff)
+    preload: float,      // N*m (LSD)
+    power_ramp: float,   // 0..1 lock capacity per N*m of input torque under power (LSD)
+    coast_ramp: float,   // same on overrun
+    bias_ratio: float,   // Torsen torque bias ratio, e.g. 3.0
+    visc: float,         // N*m per rad/s (viscous)
+}
+fn tc_diff_open(d: *TcDiffSpec) { d->kind = TC_DIFF_OPEN; d->split = 0.5; d->preload = 0.0; d->power_ramp = 0.0; d->coast_ramp = 0.0; d->bias_ratio = 1.0; d->visc = 0.0; }
+fn tc_diff_locked(d: *TcDiffSpec) { tc_diff_open(d); d->kind = TC_DIFF_LOCKED; }
+fn tc_diff_lsd(d: *TcDiffSpec, preload: float, power_ramp: float, coast_ramp: float) {
+    tc_diff_open(d); d->kind = TC_DIFF_LSD; d->preload = preload; d->power_ramp = power_ramp; d->coast_ramp = coast_ramp;
+}
+fn tc_diff_torsen(d: *TcDiffSpec, bias_ratio: float) { tc_diff_open(d); d->kind = TC_DIFF_TORSEN; d->bias_ratio = bias_ratio; }
+fn tc_diff_viscous(d: *TcDiffSpec, visc: float) { tc_diff_open(d); d->kind = TC_DIFF_VISCOUS; d->visc = visc; }
+
+struct TcDiffOut { ta: float, tb: float, coupling: float }
+
+// t_in: input torque. wa/wb: output speeds. la/lb: other torques on each output (tires...). ia/ib: effective inertias.
+fn tc_diff_split(d: *TcDiffSpec, t_in: float, wa: float, wb: float, la: float, lb: float, ia: float, ib: float, dt: float, out: *TcDiffOut) {
+    let ta0 = d->split * t_in;
+    let tb0 = (1.0 - d->split) * t_in;
+    out->ta = ta0; out->tb = tb0; out->coupling = 0.0;
+    if (d->kind == TC_DIFF_OPEN || ia <= 0.0 || ib <= 0.0) { return; }
+    var cap = 0.0;      // saturation of the coupling torque
+    var k = 0.0;        // stiffness (N*m per rad/s)
+    if (d->kind == TC_DIFF_LOCKED) { cap = 1.0e7; k = cap / 1.0e-3; }
+    else if (d->kind == TC_DIFF_LSD) {
+        let power = t_in * (wa + wb) >= 0.0;
+        cap = d->preload + (power ? d->power_ramp : d->coast_ramp) * tc_absf(t_in);
+        k = cap / 0.3;
+    } else if (d->kind == TC_DIFF_TORSEN) {
+        cap = 0.5 * tc_absf(t_in) * (d->bias_ratio - 1.0) / (d->bias_ratio + 1.0);     // (T/2 + cap)/(T/2 - cap) = bias ratio
+        k = cap / 0.3;
+    } else { cap = 1.0e7; k = d->visc; }
+    if (cap <= 0.0 || k <= 0.0) { return; }
+    let inv_sum = 1.0 / ia + 1.0 / ib;
+    let delta0 = wa - wb;
+    let ddelta = (ta0 + la) / ia - (tb0 + lb) / ib;           // d(delta)/dt without coupling
+    var tc = k * (delta0 + dt * ddelta) / (1.0 + k * dt * inv_sum);
+    tc = tc_clampf(tc, -cap, cap);
+    out->ta = ta0 - tc; out->tb = tb0 + tc; out->coupling = tc;
+}

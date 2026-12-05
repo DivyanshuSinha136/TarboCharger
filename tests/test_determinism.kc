@@ -1,0 +1,22 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+// the simulation uses no randomness, no clocks and no libm: the same inputs must give bit-identical state
+fn scenario(spec: *TcVehicleSpec, out: *TcVehicle) {
+    var env: TcEnv; tc_env_default(&env); tc_ground_add_patch(&env.ground, 60.0, -50.0, 120.0, 50.0, TC_SURF_WET);
+    tc_vehicle_init(out, spec, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 30.0);
+    for (i in 0..1500) {
+        tc_pilot_circle(&pl, out, 0.0, 120.0, 100.0, false, 0.01, &inp);
+        if (i > 400 && i < 600) { inp.steer = 0.3 * sin(i as float * 0.05); }
+        tc_vehicle_step(out, &inp, &env, 0.01);
+    }
+}
+fn main() -> int {
+    var sp: TcVehicleSpec; tc_preset_rally_awd(&sp);
+    var a: TcVehicle; var b: TcVehicle;
+    scenario(&sp, &a); scenario(&sp, &b);
+    tcheck(a.body.pos.x == b.body.pos.x && a.body.pos.y == b.body.pos.y && a.body.pos.z == b.body.pos.z, "position bit-identical");
+    tcheck(a.body.rot.w == b.body.rot.w && a.eng.omega == b.eng.omega && a.wheels[3].tire.omega == b.wheels[3].tire.omega, "rotation, engine and wheels bit-identical");
+    tcheck(tc_vehicle_healthy(&a) && tc_vehicle_speed(&a) > 5.0, "scenario actually drove");
+    return tcheck_done();
+}

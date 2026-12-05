@@ -1,0 +1,32 @@
+// TarboCharger -- aero.kc : drag, side force and front/rear downforce, from the air velocity relative to the body.
+import "math.kc";
+import "vec.kc";
+import "body.kc";
+
+struct TcAeroSpec {
+    drag_cda: float,       // Cd * frontal area (m^2)
+    side_cda: float,       // side drag coefficient * side area (m^2)
+    cl_front: float,       // downforce coefficient * area at the front axle (m^2, positive = downforce)
+    cl_rear: float,
+    front_x: float,        // m forward of the CG where front downforce acts
+    rear_x: float,         // m (negative: behind the CG)
+    cp_height: float,      // m above the CG where drag acts
+}
+struct TcAeroOut { drag: float, side: float, downforce_front: float, downforce_rear: float, airspeed: float }
+fn tc_aero_default(a: *TcAeroSpec) {
+    a->drag_cda = 0.68; a->side_cda = 3.2; a->cl_front = 0.05; a->cl_rear = 0.12;
+    a->front_x = 1.3; a->rear_x = -1.3; a->cp_height = 0.15;
+}
+fn tc_aero_apply(a: *TcAeroSpec, b: *TcBody, air_density: float, wind: TcVec3, out: *TcAeroOut) {
+    let va = tc_body_dir_to_local(b, tc_v3_sub(b->vel, wind));
+    let q = 0.5 * air_density;
+    let fx = -q * a->drag_cda * va.x * tc_absf(va.x);
+    let fz = -q * a->side_cda * va.z * tc_absf(va.z);
+    let v2 = va.x * va.x;
+    let dff = q * a->cl_front * v2; let dfr = q * a->cl_rear * v2;
+    out->drag = -fx; out->side = fz; out->downforce_front = dff; out->downforce_rear = dfr; out->airspeed = tc_v3_len(va);
+    let dir = tc_v3(0.0, -1.0, 0.0);
+    tc_body_add_force_at(b, tc_body_dir_to_world(b, tc_v3(fx, 0.0, fz)), tc_body_to_world(b, tc_v3(0.0, a->cp_height, 0.0)));
+    tc_body_add_force_at(b, tc_body_dir_to_world(b, tc_v3_scale(dir, dff)), tc_body_to_world(b, tc_v3(a->front_x, 0.0, 0.0)));
+    tc_body_add_force_at(b, tc_body_dir_to_world(b, tc_v3_scale(dir, dfr)), tc_body_to_world(b, tc_v3(a->rear_x, 0.0, 0.0)));
+}

@@ -1,0 +1,16 @@
+// TarboCharger -- clutch.kc : friction clutch (torque capacity x engagement) and its automatic (centrifugal-style) actuation.
+import "math.kc";
+
+struct TcClutchSpec {
+    max_torque: float,   // N*m capacity when fully engaged (keep >= 1.2 x peak engine torque)
+    bite_rpm: float,     // automatic clutch starts to grip
+    lock_rpm: float,     // automatic clutch fully engaged at light throttle (gentle take-up)
+    launch_rpm: float,   // ... and at full throttle (lower = grabs sooner)
+    slip_eps: float,     // rad/s of slip at which the (smoothed) friction saturates
+}
+fn tc_clutch_default(c: *TcClutchSpec) { c->max_torque = 450.0; c->bite_rpm = 800.0; c->lock_rpm = 1500.0; c->launch_rpm = 1300.0; c->slip_eps = 1.0; }
+// automatic engagement 0..1 from engine speed. The clutch takes up between bite_rpm and an end point that moves from lock_rpm
+// (light throttle, gentle) to launch_rpm (full throttle). A slipping clutch limits the launch torque, like a real one.
+fn tc_clutch_auto(c: *TcClutchSpec, rpm: float, throttle: float) -> float {
+    return tc_smoothstep(c->bite_rpm, tc_lerp(c->lock_rpm, c->launch_rpm, tc_sat(throttle)), rpm);
+}

@@ -1,0 +1,40 @@
+// TarboCharger -- steering.kc : speed-sensitive, rate-limited steering with Ackermann geometry (optional rear steer).
+// Steering input is +1 = full RIGHT. Internally angles are yaw about +Y, so a right turn is a negative angle.
+import "math.kc";
+
+struct TcSteerSpec {
+    max_angle: float,        // rad at the wheels at standstill
+    speed_ref: float,        // m/s where the lock is reduced to 50 %
+    min_scale: float,        // lowest speed scale
+    rate: float,             // rad/s toward a larger lock
+    return_rate: float,      // rad/s toward centre
+    ackermann: float,        // 0 = parallel steer, 1 = full Ackermann
+    front_ratio: float,      // share of the steering angle on the front axle
+    rear_ratio: float,       // share on the rear axle (negative = counter-steer, 4WS)
+    lock_to_lock: float,     // steering wheel rotation lock to lock in rad (for the force-feedback readout)
+}
+struct TcSteer { angle: float, target: float, scale: float }
+fn tc_steer_default(s: *TcSteerSpec) {
+    s->max_angle = tc_deg_to_rad(33.0); s->speed_ref = 35.0; s->min_scale = 0.18; s->rate = 2.4; s->return_rate = 3.0;
+    s->ackermann = 0.8; s->front_ratio = 1.0; s->rear_ratio = 0.0; s->lock_to_lock = 3.0 * TC_TWO_PI;
+}
+fn tc_steer_update(s: *TcSteerSpec, st: *TcSteer, input: float, speed: float, dt: float) {
+    let sc = tc_clampf(1.0 / (1.0 + (speed / s->speed_ref) * (speed / s->speed_ref)), s->min_scale, 1.0);
+    st->scale = sc;
+    st->target = -tc_clampf(input, -1.0, 1.0) * s->max_angle * sc;
+    let returning = tc_absf(st->target) < tc_absf(st->angle) || st->target * st->angle < 0.0;
+    st->angle = tc_approach(st->angle, st->target, (returning ? s->return_rate : s->rate) * dt);
+}
+// angle of wheel w (0 FL, 1 FR, 2 RL, 3 RR) incl. Ackermann and the axle ratio; toe is added by the vehicle
+fn tc_steer_wheel_angle(s: *TcSteerSpec, st: *TcSteer, w: int, wheelbase: float, track_front: float, track_rear: float) -> float {
+    let ratio = w < 2 ? s->front_ratio : s->rear_ratio;
+    let dc = st->angle * ratio;
+    if (tc_absf(dc) < 1.0e-5 || s->ackermann <= 0.0) { return dc; }
+    let side = (w % 2 == 0) ? -1.0 : 1.0;
+    let track = w < 2 ? track_front : track_rear;
+    let r = wheelbase / tan(dc);
+    let den = r + side * 0.5 * track;
+    if (tc_absf(den) < 1.0e-3) { return dc; }
+    let ack = atan(wheelbase / den);
+    return tc_lerp(dc, ack, tc_sat(s->ackermann));
+}

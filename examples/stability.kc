@@ -1,0 +1,23 @@
+// A wet-road swerve with the throttle stabbed mid-corner: stability control (ESC) off vs on.
+import "tarbocharger.kc";
+
+fn swerve(esc: bool) {
+    var sp: TcVehicleSpec; tc_preset_sports_rwd(&sp); sp.assist.esc = esc; sp.assist.tc = false;
+    var env: TcEnv; tc_env_default(&env); tc_ground_flat(&env.ground, 0.0, TC_SURF_WET);
+    var v: TcVehicle; tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 22.0); var t: TcTelemetry;
+    var maxslip = 0.0; var esc_steps = 0;
+    printf("--- ESC %s ---\n", esc ? "ON" : "OFF");
+    for (i in 0..700) {
+        tc_pilot_speed(&pl, &v, 0.01, &inp);
+        inp.steer = 0.0;
+        if (i > 300 && i < 330) { inp.steer = 0.35; } else if (i >= 330 && i < 400) { inp.steer = -0.1; }
+        if (i > 300 && i < 420) { inp.throttle = 1.0; inp.brake = 0.0; }
+        tc_vehicle_step(&v, &inp, &env, 0.01); tc_telemetry_get(&v, &t);
+        if (tc_absf(t.body_slip) > maxslip) { maxslip = tc_absf(t.body_slip); }
+        if (t.esc_active) { esc_steps++; }
+        if (i >= 300 && i % 40 == 0) { tc_telemetry_print(&t); }
+    }
+    printf("max body slip angle %.1f deg, ESC active for %d steps, final heading %.0f deg\n\n", tc_rad_to_deg(maxslip), esc_steps, tc_rad_to_deg(t.yaw));
+}
+fn main() -> int { swerve(false); swerve(true); return 0; }

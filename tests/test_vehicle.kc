@@ -1,0 +1,94 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn drive_to(v: *TcVehicle, env: *TcEnv, kph: float) {
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, kph / 3.6);
+    var n = 0;
+    while (tc_vehicle_forward_speed(v) < kph / 3.6 && n < 6000) { tc_pilot_drive_to(&pl, v, v->body.pos.x + 60.0, 0.0, 0.01, &inp); tc_vehicle_step(v, &inp, env, 0.01); n++; }
+}
+fn main() -> int {
+    var env: TcEnv; tc_env_default(&env);
+    var sp: TcVehicleSpec; tc_preset_sports_rwd(&sp);
+    var v: TcVehicle; var inp: TcInput; var t: TcTelemetry;
+    // ---- validation
+    tcheck(tc_spec_validate(&sp) == TC_OK, "preset validates");
+    var bad: TcVehicleSpec = sp; bad.mass = -5.0; tcheck(tc_spec_validate(&bad) == TC_ERR_MASS, "negative mass rejected");
+    bad = sp; bad.cg_height = 0.0; tcheck(tc_spec_validate(&bad) == TC_ERR_GEOMETRY, "zero cg height rejected");
+    bad = sp; bad.engine.idle_rpm = 9999.0; tcheck(tc_spec_validate(&bad) == TC_ERR_ENGINE, "idle above redline rejected");
+    bad = sp; bad.gearbox.ratio[2] = 0.0; tcheck(tc_spec_validate(&bad) == TC_ERR_GEARBOX, "zero gear ratio rejected");
+    bad = sp; bad.clutch.max_torque = 10.0; tcheck(tc_spec_validate(&bad) == TC_ERR_CLUTCH, "weak clutch rejected");
+    bad = sp; bad.tire_front.radius = 0.0; tcheck(tc_spec_validate(&bad) == TC_ERR_TIRE, "zero tire radius rejected");
+    bad = sp; bad.susp_rear.spring_rate = 0.0; tcheck(tc_spec_validate(&bad) == TC_ERR_SUSPENSION, "zero spring rejected");
+    bad = sp; bad.steer.max_angle = 3.0; tcheck(tc_spec_validate(&bad) == TC_ERR_STEERING, "absurd steering lock rejected");
+    tcheck(tc_vehicle_init(&v, &bad, &env, 0.0, 0.0, 0.0) != TC_OK, "init refuses a bad spec");
+    tcheck(tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0) == TC_OK, "init accepts a good spec");
+    // ---- static equilibrium: weight distribution and ride height
+    tc_input_zero(&inp);
+    for (i in 0..300) { tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tc_telemetry_get(&v, &t);
+    let w = sp.mass * TC_G;
+    tcheck_near(t.load[0] + t.load[1] + t.load[2] + t.load[3], w, w * 0.01, "wheel loads sum to the weight");
+    tcheck_near((t.load[0] + t.load[1]) / w, sp.cg_to_rear / (sp.cg_to_front + sp.cg_to_rear), 0.01, "static weight distribution");
+    tcheck_near(t.load[0], t.load[1], 5.0, "left/right symmetry"); tcheck_near(v.body.pos.y, sp.cg_height, 0.003, "rests at its design ride height");
+    tcheck(tc_vehicle_speed(&v) < 0.01 && t.on_ground == 4, "stands still on four wheels");
+    tcheck(tc_vehicle_healthy(&v), "healthy");
+    // ---- standing start
+    inp.throttle = 1.0; var t100 = -1.0;
+    for (i in 0..1500) { tc_vehicle_step(&v, &inp, &env, 0.01); if (t100 < 0.0 && tc_vehicle_forward_speed(&v) >= 100.0 / 3.6) { t100 = v.time; } }
+    tcheck_between(t100 - 3.0, 3.5, 8.0, "0-100 km/h time is plausible for ~300 hp"); tcheck(tc_absf(v.body.pos.z) < 3.0, "accelerates straight");
+    tcheck(tc_vehicle_healthy(&v), "healthy after acceleration");
+    tc_telemetry_get(&v, &t); tcheck(t.gear >= 2, "shifted up"); tcheck(t.speed_kph > 150.0, "reached speed");
+    // ---- braking: ABS beats locked wheels, distance is physical
+    for (pass in 0..2) {
+        sp.brakes.abs_enabled = pass == 0; tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0);
+        drive_to(&v, &env, 100.0); let x0 = v.body.pos.x; tc_input_zero(&inp); inp.brake = 1.0;
+        var n = 0; while (tc_vehicle_forward_speed(&v) > 0.3 && n < 2000) { tc_vehicle_step(&v, &inp, &env, 0.01); n++; }
+        let d = v.body.pos.x - x0;
+        if (pass == 0) { tcheck_between(d, 30.0, 48.0, "100-0 km/h braking distance with ABS"); } else { tcheck_between(d, 36.0, 70.0, "100-0 km/h braking distance, ABS off"); }
+        if (pass == 0) { tcheck(v.brakes.torque[0] >= 0.0, "ok"); }
+    }
+    // ---- steady-state cornering on a 50 m circle (skidpad)
+    sp.brakes.abs_enabled = true;
+    tc_vehicle_init(&v, &sp, &env, 50.0, 0.0, TC_HALF_PI);
+    var pl: TcPilot; tc_pilot_init(&pl, 8.0); var best = 0.0; var tgt = 8.0; var ok = true;
+    for (i in 0..8000) {
+        if (i % 200 == 0) { tgt += 0.5; } pl.target_speed = tgt;
+        tc_pilot_circle(&pl, &v, 0.0, 0.0, 50.0, true, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); tc_telemetry_get(&v, &t);
+        let r = tc_sqrt(v.body.pos.x * v.body.pos.x + v.body.pos.z * v.body.pos.z);
+        if (tc_absf(r - 50.0) > 8.0) { break; } if (tc_absf(t.g_lat) > best && i > 500) { best = tc_absf(t.g_lat); }
+        if (!tc_vehicle_healthy(&v)) { ok = false; break; }
+    }
+    tcheck(ok, "stable in the corner"); tcheck_between(best, 0.8, 1.25, "skidpad lateral g of a sports car on road tires");
+    // ---- turning direction: +steer is right, yaw rate negative (clockwise)
+    tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); drive_to(&v, &env, 40.0); tc_input_zero(&inp); inp.throttle = 0.2; inp.steer = 0.4;
+    for (i in 0..200) { tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck(tc_vehicle_yaw_rate(&v) < -0.05 && v.body.pos.z > 0.5, "positive steer turns right (+Z, negative yaw rate)");
+    tc_telemetry_get(&v, &t); tcheck(t.g_lat > 0.05, "lateral g positive toward the right"); tcheck(t.roll < 0.0, "body rolls to the outside of the turn (left in a right turn)"); tcheck(t.wheel_angle > 0.0, "steering wheel angle is clockwise");
+    // ---- handbrake holds on a slope, releases and rolls back
+    tc_env_default(&env); tc_ground_set_slope(&env.ground, 0.15, 0.0);
+    tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); tc_input_zero(&inp); inp.gear_select = 0; inp.handbrake = 1.0;
+    for (i in 0..400) { tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck(tc_vehicle_speed(&v) < 0.05 && tc_absf(v.body.pos.x) < 0.3, "handbrake holds on a 15% grade");
+    inp.handbrake = 0.0; for (i in 0..300) { tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck(tc_vehicle_forward_speed(&v) < -1.5, "rolls back downhill when released in neutral");
+    // ---- surfaces: ice and wet lengthen the stopping distance
+    var dist: float[3];
+    for (k in 0..3) {
+        tc_env_default(&env); let surf = k == 0 ? TC_SURF_ASPHALT : (k == 1 ? TC_SURF_WET : TC_SURF_SNOW); tc_ground_flat(&env.ground, 0.0, surf);
+        tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); drive_to(&v, &env, 50.0); let x0 = v.body.pos.x; tc_input_zero(&inp); inp.brake = 1.0;
+        var n = 0; while (tc_vehicle_forward_speed(&v) > 0.3 && n < 3000) { tc_vehicle_step(&v, &inp, &env, 0.01); n++; }
+        dist[k] = v.body.pos.x - x0;
+    }
+    tcheck(dist[0] < dist[1] && dist[1] < dist[2], "stopping distance: asphalt < wet < snow");
+    // ---- drop and airborne behaviour stay finite
+    tc_env_default(&env); tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); tc_input_zero(&inp); v.body.pos.y += 1.0; v.body.angvel = tc_v3(0.5, 0.2, 0.3);
+    var air = false; for (i in 0..600) { tc_vehicle_step(&v, &inp, &env, 0.01); if (tc_vehicle_wheels_on_ground(&v) == 0) { air = true; } }
+    tcheck(air, "airborne after the drop starts"); tcheck(tc_vehicle_healthy(&v), "survives a drop with spin");
+    tcheck_near(v.body.pos.y, sp.cg_height, 0.02, "settles to ride height after the drop");
+    // ---- rolled over: lands on its roof and stays finite, chassis contact reported
+    tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); v.body.rot = tc_q_from_euler(0.0, 0.0, TC_PI); v.body.pos.y = 1.0;
+    var hit = false; for (i in 0..600) { tc_vehicle_step(&v, &inp, &env, 0.01); tc_telemetry_get(&v, &t); if (t.body_contact) { hit = true; } }
+    tcheck(hit && tc_vehicle_healthy(&v), "roof contact works"); tcheck(v.body.pos.y > 0.2 && v.body.pos.y < 1.2, "a car on its roof rests on the roof, not through the floor");
+    // ---- reset restores a clean state
+    tc_vehicle_reset(&v, &env, 5.0, -3.0, 0.5); tcheck(tc_vehicle_speed(&v) == 0.0 && v.time == 0.0 && tc_absf(tc_vehicle_yaw(&v) - 0.5) < 1e-9, "reset");
+    return tcheck_done();
+}

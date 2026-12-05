@@ -1,0 +1,55 @@
+// TarboCharger -- sim.kc : fixed-timestep driver for games (accumulator + render interpolation) and a keyboard-style input filter.
+import "vehicle.kc";
+
+struct TcSim {
+    step: float,            // physics step in seconds (default 1/120)
+    accum: float, time: float,
+    max_steps: int,         // cap on catch-up steps per frame (spiral-of-death guard)
+    steps: int,             // steps taken by the last advance
+    alpha: float,           // 0..1 position between the previous and current state, for rendering
+    prev_pos: TcVec3, prev_rot: TcQuat,
+}
+fn tc_sim_init(s: *TcSim, hz: float, v: *TcVehicle) {
+    s->step = 1.0 / hz; s->accum = 0.0; s->time = 0.0; s->max_steps = 8; s->steps = 0; s->alpha = 0.0;
+    s->prev_pos = v->body.pos; s->prev_rot = v->body.rot;
+}
+// feed the real frame time; runs as many whole physics steps as fit. Returns the number of steps.
+fn tc_sim_advance(s: *TcSim, v: *TcVehicle, inp: *TcInput, env: *TcEnv, frame_dt: float) -> int {
+    s->accum += tc_minf(frame_dt, s->step * (s->max_steps as float));
+    var n = 0;
+    var up = inp->shift_up; var dn = inp->shift_down;
+    while (s->accum >= s->step && n < s->max_steps) {
+        s->prev_pos = v->body.pos; s->prev_rot = v->body.rot;
+        inp->shift_up = up; inp->shift_down = dn;
+        tc_vehicle_step(v, inp, env, s->step);
+        up = false; dn = false;              // shift requests fire once
+        s->accum -= s->step; s->time += s->step; n++;
+    }
+    s->steps = n;
+    s->alpha = s->accum / s->step;
+    return n;
+}
+fn tc_sim_render_pos(s: *TcSim, v: *TcVehicle) -> TcVec3 { return tc_v3_lerp(s->prev_pos, v->body.pos, s->alpha); }
+fn tc_sim_render_rot(s: *TcSim, v: *TcVehicle) -> TcQuat { return tc_q_nlerp(s->prev_rot, v->body.rot, s->alpha); }
+
+// Turns digital/noisy raw input into smooth analog input: rate-limited pedals, speed-sensitive steering speed, self-centring.
+struct TcInputFilter {
+    throttle: float, brake: float, steer: float,
+    throttle_rate: float, brake_rate: float,     // full travel per second
+    steer_rate: float, steer_return: float,      // full lock per second at standstill / when returning
+    speed_damping: float,                        // m/s at which steering speed halves
+}
+fn tc_input_filter_default(f: *TcInputFilter) {
+    f->throttle = 0.0; f->brake = 0.0; f->steer = 0.0;
+    f->throttle_rate = 4.0; f->brake_rate = 5.0; f->steer_rate = 2.5; f->steer_return = 4.0; f->speed_damping = 30.0;
+}
+fn tc_input_filter_apply(f: *TcInputFilter, raw: *TcInput, out: *TcInput, speed: float, dt: float) {
+    f->throttle = tc_approach(f->throttle, tc_sat(raw->throttle), f->throttle_rate * dt * (raw->throttle < f->throttle ? 3.0 : 1.0));
+    f->brake = tc_approach(f->brake, tc_sat(raw->brake), f->brake_rate * dt * (raw->brake < f->brake ? 3.0 : 1.0));
+    let k = 1.0 / (1.0 + speed / f->speed_damping);
+    let target = tc_clampf(raw->steer, -1.0, 1.0);
+    let returning = tc_absf(target) < tc_absf(f->steer) || target * f->steer < 0.0;
+    f->steer = tc_approach(f->steer, target, (returning ? f->steer_return : f->steer_rate * k) * dt);
+    *out = *raw;
+    out->throttle = f->throttle; out->brake = f->brake; out->steer = f->steer;
+}

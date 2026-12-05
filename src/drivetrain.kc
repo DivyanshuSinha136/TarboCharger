@@ -1,0 +1,88 @@
+// TarboCharger -- drivetrain.kc : engine -> clutch -> gearbox -> centre diff -> axle diffs -> wheels.
+// The clutch is solved implicitly as a two-body problem (engine inertia vs. the reflected driven-wheel inertia), so it is
+// stable when locked or slipping at any step size, and the engine inertia is felt exactly by the wheels.
+// Wheels are indexed 0 = front left, 1 = front right, 2 = rear left, 3 = rear right.
+import "math.kc";
+import "clutch.kc";
+import "diff.kc";
+
+const TC_DRIVE_FWD = 0;
+const TC_DRIVE_RWD = 1;
+const TC_DRIVE_AWD = 2;
+
+struct TcDrivetrainSpec {
+    drive: int,
+    diff_front: TcDiffSpec,
+    diff_rear: TcDiffSpec,
+    diff_center: TcDiffSpec,   // AWD only; split = front share
+}
+fn tc_drivetrain_default(d: *TcDrivetrainSpec, drive: int) {
+    d->drive = drive;
+    tc_diff_open(&d->diff_front); tc_diff_open(&d->diff_rear); tc_diff_open(&d->diff_center);
+    d->diff_center.split = 0.4;
+}
+fn tc_drivetrain_driven(d: *TcDrivetrainSpec, wheel: int) -> bool {
+    if (d->drive == TC_DRIVE_AWD) { return true; }
+    if (d->drive == TC_DRIVE_FWD) { return wheel < 2; }
+    return wheel >= 2;
+}
+
+struct TcDriveWheel {
+    omega: float,     // rad/s (positive = rolling forward)
+    inertia: float,   // effective inertia: wheel + dt * R * dFx/domega (tire damping)
+    load: float,      // torque on the wheel from the tire (-R*Fx), brakes excluded
+}
+struct TcDriveOut {
+    clutch_torque: float,       // N*m between engine and gearbox (positive: engine drives)
+    shaft_torque: float,        // N*m at the diff input
+    wheel_torque: float[4],
+    engine_omega: float,        // new engine speed
+    driveshaft_omega: float,    // mean driven wheel speed (rad/s)
+    slip: float,                // engine speed - reflected wheel speed (rad/s)
+}
+
+fn tc_drivetrain_solve(d: *TcDrivetrainSpec, cl: *TcClutchSpec, ratio: float, eff: float, engage: float,
+                       w_e: float, t_e: float, i_e: float, wh: *TcDriveWheel, dt: float, out: *TcDriveOut) {
+    for (i in 0..4) { out->wheel_torque[i] = 0.0; }
+    out->clutch_torque = 0.0; out->shaft_torque = 0.0; out->slip = 0.0;
+    var n = 0; var sum_w = 0.0; var sum_i = 0.0; var sum_l = 0.0;
+    for (i in 0..4) {
+        if (tc_drivetrain_driven(d, i)) { n++; sum_w += wh[i].omega; sum_i += wh[i].inertia; sum_l += wh[i].load; }
+    }
+    let w_ds = n > 0 ? sum_w / n : 0.0;
+    out->driveshaft_omega = w_ds;
+    var w_new = w_e + dt * t_e / i_e;                      // free engine
+    if (ratio == 0.0 || engage <= 1.0e-4 || n == 0) { out->engine_omega = tc_maxf(w_new, 0.0); return; }
+    let cap = cl->max_torque * tc_sat(engage);
+    let k = cap / cl->slip_eps;
+    let j_w = sum_i / (ratio * ratio);
+    let delta0 = w_e - ratio * w_ds;
+    out->slip = delta0;
+    let rhs = delta0 + dt * (t_e / i_e - sum_l / (ratio * j_w));
+    var tcl = k * rhs / (1.0 + k * dt * (1.0 / i_e + eff / j_w));          // first pass decides the flow direction
+    let eta = tcl >= 0.0 ? eff : 1.0 / eff;
+    tcl = k * rhs / (1.0 + k * dt * (1.0 / i_e + eta / j_w));
+    tcl = tc_clampf(tcl, -cap, cap);
+    w_new = w_e + dt * (t_e - tcl) / i_e;
+    out->engine_omega = tc_maxf(w_new, 0.0);
+    out->clutch_torque = tcl;
+    let t_ds = tcl * ratio * (tcl >= 0.0 ? eff : 1.0 / eff);
+    out->shaft_torque = t_ds;
+    var o: TcDiffOut;
+    if (d->drive == TC_DRIVE_AWD) {
+        let ia = wh[0].inertia + wh[1].inertia; let ib = wh[2].inertia + wh[3].inertia;
+        tc_diff_split(&d->diff_center, t_ds, 0.5 * (wh[0].omega + wh[1].omega), 0.5 * (wh[2].omega + wh[3].omega),
+                      wh[0].load + wh[1].load, wh[2].load + wh[3].load, ia, ib, dt, &o);
+        let tf = o.ta; let tr = o.tb;
+        tc_diff_split(&d->diff_front, tf, wh[0].omega, wh[1].omega, wh[0].load, wh[1].load, wh[0].inertia, wh[1].inertia, dt, &o);
+        out->wheel_torque[0] = o.ta; out->wheel_torque[1] = o.tb;
+        tc_diff_split(&d->diff_rear, tr, wh[2].omega, wh[3].omega, wh[2].load, wh[3].load, wh[2].inertia, wh[3].inertia, dt, &o);
+        out->wheel_torque[2] = o.ta; out->wheel_torque[3] = o.tb;
+    } else if (d->drive == TC_DRIVE_FWD) {
+        tc_diff_split(&d->diff_front, t_ds, wh[0].omega, wh[1].omega, wh[0].load, wh[1].load, wh[0].inertia, wh[1].inertia, dt, &o);
+        out->wheel_torque[0] = o.ta; out->wheel_torque[1] = o.tb;
+    } else {
+        tc_diff_split(&d->diff_rear, t_ds, wh[2].omega, wh[3].omega, wh[2].load, wh[3].load, wh[2].inertia, wh[3].inertia, dt, &o);
+        out->wheel_torque[2] = o.ta; out->wheel_torque[3] = o.tb;
+    }
+}

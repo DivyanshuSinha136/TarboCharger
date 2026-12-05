@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 300" width="420" height="300" role="img" aria-label="Coordinate system: +X forward, +Y up, +Z right">
+<rect width="420" height="300" rx="18" fill="#0b1020"/>
+<style>.t{font:600 14px Segoe UI,Arial,sans-serif}.s{font:12px Segoe UI,Arial,sans-serif;fill:#8d99c9}</style>
+<defs><marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+<text x="210" y="30" text-anchor="middle" class="t" fill="#e8ecff">Conventions (right-handed, SI)</text>
+<g transform="translate(150 190)">
+<rect x="-45" y="-12" width="90" height="26" rx="8" fill="#141b34" stroke="#3a4676" stroke-width="2"/>
+<line x1="0" y1="0" x2="120" y2="-10" stroke="#ff4d4d" stroke-width="4" marker-end="url(#m)"/><text x="126" y="-14" class="t" fill="#ff4d4d">+X fwd</text>
+<line x1="0" y1="0" x2="0" y2="-110" stroke="#4ade80" stroke-width="4" marker-end="url(#m)"/><text x="8" y="-112" class="t" fill="#4ade80">+Y up</text>
+<line x1="0" y1="0" x2="-80" y2="60" stroke="#47c1ff" stroke-width="4" marker-end="url(#m)"/><text x="-100" y="78" class="t" fill="#47c1ff">+Z right</text>
+</g>
+<text x="300" y="215" class="s">yaw +  = turn left</text><text x="300" y="235" class="s">pitch +  = nose up</text><text x="300" y="255" class="s">roll +  = lean right</text><text x="300" y="275" class="s">steer +1 = turn right</text>
+</svg>

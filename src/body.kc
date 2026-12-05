@@ -1,0 +1,53 @@
+// TarboCharger -- body.kc : 6-DOF rigid body (quaternion orientation, principal inertia, gyroscopic term).
+import "vec.kc";
+
+struct TcBody {
+    mass: float, inv_mass: float,
+    inertia: TcVec3,        // principal moments about local X (roll), Y (yaw), Z (pitch)
+    inv_inertia: TcVec3,
+    pos: TcVec3, rot: TcQuat,
+    vel: TcVec3, angvel: TcVec3,          // world space
+    force: TcVec3, torque: TcVec3,        // accumulators, cleared by tc_body_clear
+}
+fn tc_body_init(b: *TcBody, mass: float, inertia: TcVec3) {
+    b->mass = mass; b->inv_mass = mass > 0.0 ? 1.0 / mass : 0.0;
+    b->inertia = inertia;
+    b->inv_inertia = tc_v3(1.0 / inertia.x, 1.0 / inertia.y, 1.0 / inertia.z);
+    b->pos = tc_v3_zero(); b->rot = tc_q_identity(); b->vel = tc_v3_zero(); b->angvel = tc_v3_zero();
+    b->force = tc_v3_zero(); b->torque = tc_v3_zero();
+}
+// solid box: length along X, height along Y, width along Z
+fn tc_box_inertia(mass: float, length: float, height: float, width: float) -> TcVec3 {
+    let k = mass / 12.0;
+    return tc_v3(k * (height * height + width * width), k * (length * length + width * width), k * (length * length + height * height));
+}
+fn tc_body_clear(b: *TcBody) { b->force = tc_v3_zero(); b->torque = tc_v3_zero(); }
+fn tc_body_to_world(b: *TcBody, p: TcVec3) -> TcVec3 { return tc_v3_add(b->pos, tc_q_rotate(b->rot, p)); }
+fn tc_body_dir_to_world(b: *TcBody, d: TcVec3) -> TcVec3 { return tc_q_rotate(b->rot, d); }
+fn tc_body_to_local(b: *TcBody, p: TcVec3) -> TcVec3 { return tc_q_inv_rotate(b->rot, tc_v3_sub(p, b->pos)); }
+fn tc_body_dir_to_local(b: *TcBody, d: TcVec3) -> TcVec3 { return tc_q_inv_rotate(b->rot, d); }
+fn tc_body_point_vel(b: *TcBody, world_p: TcVec3) -> TcVec3 {
+    return tc_v3_add(b->vel, tc_v3_cross(b->angvel, tc_v3_sub(world_p, b->pos)));
+}
+fn tc_body_add_force(b: *TcBody, f: TcVec3) { b->force = tc_v3_add(b->force, f); }
+fn tc_body_add_torque(b: *TcBody, t: TcVec3) { b->torque = tc_v3_add(b->torque, t); }
+fn tc_body_add_force_at(b: *TcBody, f: TcVec3, world_p: TcVec3) {
+    b->force = tc_v3_add(b->force, f);
+    b->torque = tc_v3_add(b->torque, tc_v3_cross(tc_v3_sub(world_p, b->pos), f));
+}
+// semi-implicit Euler step
+fn tc_body_integrate(b: *TcBody, dt: float) {
+    b->vel = tc_v3_madd(b->vel, b->force, b->inv_mass * dt);
+    let rm = tc_q_to_m3(b->rot);
+    let wl = tc_m3_mul_v(tc_m3_transpose(rm), b->angvel);       // angular velocity in the body frame
+    let tl = tc_m3_mul_v(tc_m3_transpose(rm), b->torque);
+    let gyro = tc_v3_cross(wl, tc_v3_mul(b->inertia, wl));
+    let al = tc_v3_mul(b->inv_inertia, tc_v3_sub(tl, gyro));    // Euler's equations
+    b->angvel = tc_v3_madd(b->angvel, tc_m3_mul_v(rm, al), dt);
+    b->pos = tc_v3_madd(b->pos, b->vel, dt);
+    b->rot = tc_q_integrate(b->rot, b->angvel, dt);
+}
+fn tc_body_kinetic_energy(b: *TcBody) -> float {
+    let wl = tc_body_dir_to_local(b, b->angvel);
+    return 0.5 * b->mass * tc_v3_len2(b->vel) + 0.5 * tc_v3_dot(wl, tc_v3_mul(b->inertia, wl));
+}

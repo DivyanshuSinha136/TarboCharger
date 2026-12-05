@@ -1,0 +1,68 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn main() -> int {
+    // scalars
+    tcheck_near(tc_clampf(5.0, 0.0, 1.0), 1.0, 1e-12, "clamp hi");
+    tcheck_near(tc_sat(-3.0), 0.0, 1e-12, "sat lo");
+    tcheck_near(tc_lerp(2.0, 4.0, 0.25), 2.5, 1e-12, "lerp");
+    tcheck_near(tc_smoothstep(0.0, 1.0, 0.5), 0.5, 1e-12, "smoothstep mid");
+    tcheck_near(tc_approach(0.0, 10.0, 3.0), 3.0, 1e-12, "approach up");
+    tcheck_near(tc_approach(9.0, 10.0, 3.0), 10.0, 1e-12, "approach no overshoot");
+    tcheck_near(tc_absf(tc_wrap_pi(3.0 * TC_PI)), TC_PI, 1e-9, "wrap 3pi (+-pi)");
+    tcheck_near(tc_wrap_pi(-0.5), -0.5, 1e-12, "wrap small");
+    tcheck_near(tc_rads_to_rpm(tc_rpm_to_rads(3000.0)), 3000.0, 1e-9, "rpm roundtrip");
+    tcheck_near(tc_ms_to_kph(10.0), 36.0, 1e-12, "kph");
+    tcheck_near(tc_w_to_hp(tc_hp_to_w(100.0)), 100.0, 1e-9, "hp roundtrip");
+    tcheck(tc_isfinite(1.0) && !tc_isfinite(1.0e31), "isfinite");
+    tcheck_near(tc_sqrt(-4.0), 0.0, 0.0, "safe sqrt");
+    // vectors
+    let a = tc_v3(1.0, 2.0, 3.0); let b = tc_v3(-2.0, 0.5, 4.0);
+    tcheck_near(tc_v3_dot(a, b), 11.0, 1e-12, "dot");
+    let c = tc_v3_cross(a, b);
+    tcheck_near(tc_v3_dot(c, a), 0.0, 1e-12, "cross perpendicular a");
+    tcheck_near(tc_v3_dot(c, b), 0.0, 1e-12, "cross perpendicular b");
+    let x = tc_v3_cross(tc_v3(1.0, 0.0, 0.0), tc_v3(0.0, 1.0, 0.0));
+    tcheck_near(x.z, 1.0, 1e-12, "right-handed: X x Y = Z");
+    tcheck_near(tc_v3_len(tc_v3_norm(a)), 1.0, 1e-12, "norm");
+    tcheck_near(tc_v3_len(tc_v3_norm(tc_v3_zero())), 0.0, 1e-12, "norm of zero is zero");
+    let r = tc_v3_reject(tc_v3(3.0, 4.0, 0.0), tc_v3(0.0, 1.0, 0.0));
+    tcheck_near(r.y, 0.0, 1e-12, "reject");
+    // quaternions
+    let q = tc_q_from_euler(0.7, 0.2, -0.3);
+    tcheck_near(tc_q_yaw(q), 0.7, 1e-9, "euler yaw");
+    tcheck_near(tc_q_pitch(q), 0.2, 1e-9, "euler pitch");
+    tcheck_near(tc_q_roll(q), -0.3, 1e-9, "euler roll");
+    let v = tc_v3(0.3, -1.2, 2.2);
+    let w = tc_q_inv_rotate(q, tc_q_rotate(q, v));
+    tcheck_near(w.x, v.x, 1e-12, "rotate roundtrip x"); tcheck_near(w.y, v.y, 1e-12, "rotate roundtrip y"); tcheck_near(w.z, v.z, 1e-12, "rotate roundtrip z");
+    // yaw +90 deg turns the nose from +X toward -Z (left)
+    let f = tc_q_rotate(tc_q_from_euler(TC_HALF_PI, 0.0, 0.0), tc_v3(1.0, 0.0, 0.0));
+    tcheck_near(f.z, -1.0, 1e-12, "positive yaw turns left (-Z)");
+    // positive pitch lifts the nose
+    tcheck(tc_q_rotate(tc_q_from_euler(0.0, 0.3, 0.0), tc_v3(1.0, 0.0, 0.0)).y > 0.0, "positive pitch = nose up");
+    // positive roll leans right (up vector moves to +Z)
+    tcheck(tc_q_rotate(tc_q_from_euler(0.0, 0.0, 0.3), tc_v3(0.0, 1.0, 0.0)).z > 0.0, "positive roll = lean right");
+    let m = tc_q_to_m3(q); let mt = tc_m3_mul(m, tc_m3_transpose(m));
+    tcheck_near(mt.r0.x, 1.0, 1e-12, "R R^T = I"); tcheck_near(mt.r0.y, 0.0, 1e-12, "R R^T off-diagonal");
+    // from_basis reproduces the quaternion
+    let fw = tc_q_rotate(q, tc_v3(1.0, 0.0, 0.0)); let up = tc_q_rotate(q, tc_v3(0.0, 1.0, 0.0)); let rt = tc_q_rotate(q, tc_v3(0.0, 0.0, 1.0));
+    let q2 = tc_q_from_basis(fw, up, rt);
+    tcheck_near(tc_q_yaw(q2), 0.7, 1e-9, "from_basis yaw"); tcheck_near(tc_q_roll(q2), -0.3, 1e-9, "from_basis roll");
+    // integrate a constant yaw rate for 1 s
+    var qi = tc_q_identity();
+    for (i in 0..1000) { qi = tc_q_integrate(qi, tc_v3(0.0, 0.5, 0.0), 0.001); }
+    tcheck_near(tc_q_yaw(qi), 0.5, 1e-3, "integrate yaw rate");
+    tcheck_near(tc_q_yaw(tc_q_nlerp(tc_q_identity(), tc_q_from_euler(1.0, 0.0, 0.0), 0.5)), 0.5, 0.01, "nlerp mid");
+    // curves
+    var cv: TcCurve; tc_curve_clear(&cv);
+    tc_curve_add(&cv, 3000.0, 300.0); tc_curve_add(&cv, 1000.0, 100.0); tc_curve_add(&cv, 2000.0, 250.0);
+    tcheck(cv.n == 3 && cv.x[0] == 1000.0 && cv.x[2] == 3000.0, "curve stays sorted");
+    tcheck_near(tc_curve_eval(&cv, 1500.0), 175.0, 1e-9, "curve interpolation");
+    tcheck_near(tc_curve_eval(&cv, 0.0), 100.0, 1e-9, "curve clamps low");
+    tcheck_near(tc_curve_eval(&cv, 9999.0), 300.0, 1e-9, "curve clamps high");
+    tcheck_near(tc_curve_max_y(&cv), 300.0, 1e-9, "curve max"); tcheck_near(tc_curve_argmax(&cv), 3000.0, 1e-9, "curve argmax");
+    tc_curve_add(&cv, 2000.0, 260.0); tcheck(cv.n == 3 && tc_curve_eval(&cv, 2000.0) == 260.0, "same x replaces");
+    for (i in 0..40) { tc_curve_add(&cv, 5000.0 + i as float, 1.0); }
+    tcheck(cv.n == TC_CURVE_MAX, "curve capacity respected");
+    return tcheck_done();
+}

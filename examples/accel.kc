@@ -1,0 +1,45 @@
+// Acceleration table for every built-in preset, then a telemetry stream of a launch.
+//   kcs run            (this is the package entry)
+import "tarbocharger.kc";
+
+fn measure(spec: *TcVehicleSpec) {
+    var env: TcEnv; tc_env_default(&env);
+    var v: TcVehicle;
+    if (tc_vehicle_init(&v, spec, &env, 0.0, 0.0, 0.0) != TC_OK) { printf("%s\n", tc_error_text(tc_spec_validate(spec))); return; }
+    var inp: TcInput; tc_input_zero(&inp); inp.throttle = 1.0;
+    var pl: TcPilot; tc_pilot_init(&pl, 100.0);
+    var t100 = -1.0; var t200 = -1.0; var vmax = 0.0;
+    for (i in 0..4000) {
+        tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp);
+        tc_vehicle_step(&v, &inp, &env, 0.01);
+        let kph = tc_vehicle_forward_speed(&v) * 3.6;
+        if (t100 < 0.0 && kph >= 100.0) { t100 = v.time; }
+        if (t200 < 0.0 && kph >= 200.0) { t200 = v.time; }
+        if (kph > vmax) { vmax = kph; }
+    }
+    printf("%-22s %5.0f kW  0-100: %5.2f s   ", spec->name, tc_engine_peak_power(&spec->engine) / 1000.0, t100);
+    if (t200 >= 0.0) { printf("0-200: %5.2f s", t200); } else { printf("0-200:   n/a  "); }
+    printf("   top (40 s): %5.1f km/h\n", vmax);
+}
+fn main() -> int {
+    printf("TarboCharger %s\n\n", tc_version());
+    var sp: TcVehicleSpec;
+    tc_preset_hatchback(&sp); measure(&sp);
+    tc_preset_sports_rwd(&sp); measure(&sp);
+    tc_preset_rally_awd(&sp); measure(&sp);
+    tc_preset_muscle(&sp); measure(&sp);
+    tc_preset_formula(&sp); measure(&sp);
+
+    printf("\nRally AWD launch telemetry (0.5 s steps):\n");
+    var env: TcEnv; tc_env_default(&env);
+    tc_preset_rally_awd(&sp);
+    var v: TcVehicle; tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); inp.throttle = 1.0;
+    var pl: TcPilot; tc_pilot_init(&pl, 100.0); var t: TcTelemetry;
+    for (i in 0..700) {
+        tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp);
+        tc_vehicle_step(&v, &inp, &env, 0.01);
+        if (i % 50 == 0) { tc_telemetry_get(&v, &t); tc_telemetry_print(&t); }
+    }
+    return 0;
+}

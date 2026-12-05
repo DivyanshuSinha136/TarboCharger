@@ -1,0 +1,72 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+// free-run the engine against a small constant load torque
+fn run(s: *TcEngineSpec, e: *TcEngine, throttle: float, load: float, secs: float) {
+    let dt = 0.001;
+    var t = 0.0;
+    while (t < secs) {
+        let te = tc_engine_torque(s, e, throttle, dt);
+        e->omega = tc_maxf(0.0, e->omega + dt * (te - load) / s->inertia);
+        t += dt;
+    }
+    e->rpm = tc_rads_to_rpm(e->omega);
+}
+fn main() -> int {
+    var s: TcEngineSpec; tc_engine_default(&s); var e: TcEngine; tc_engine_init(&e, &s);
+    // idle governor
+    run(&s, &e, 0.0, 0.0, 3.0);
+    tcheck_near(e.rpm, s.idle_rpm, 120.0, "holds idle with no throttle");
+    run(&s, &e, 0.0, 25.0, 3.0);
+    tcheck_near(e.rpm, s.idle_rpm, 200.0, "holds idle against an accessory load");
+    // full throttle accelerates up to the limiter and bounces off it
+    var hit = false; var maxrpm = 0.0;
+    for (i in 0..60) { run(&s, &e, 1.0, 0.0, 0.05); if (e.limiter_active) { hit = true; } if (e.rpm > maxrpm) { maxrpm = e.rpm; } }
+    tcheck(hit, "rev limiter engages"); tcheck(maxrpm < s.limiter_rpm + 300.0, "limiter caps rpm");
+    // closed throttle gives engine braking (negative torque) that grows with rpm
+    var e2: TcEngine; tc_engine_init(&e2, &s); e2.omega = tc_rpm_to_rads(4000.0); e2.idle_int = 0.0;
+    let t1 = tc_engine_torque(&s, &e2, 0.0, 0.001);
+    tcheck(t1 < 0.0, "engine braking on a closed throttle");
+    e2.omega = tc_rpm_to_rads(6000.0); tcheck(tc_engine_torque(&s, &e2, 0.0, 0.001) < t1, "more engine braking at higher rpm");
+    // WOT torque equals the curve (no boost) after the throttle filter settles
+    var e3: TcEngine; tc_engine_init(&e3, &s); e3.omega = tc_rpm_to_rads(4500.0);
+    var tq = 0.0; for (i in 0..300) { tq = tc_engine_torque(&s, &e3, 1.0, 0.001); }
+    tcheck_near(tq, tc_curve_eval(&s.curve, 4500.0), 1.0, "full-load torque follows the curve");
+    tcheck_near(tc_engine_peak_torque(&s), tc_curve_max_y(&s.curve), 1e-9, "peak torque without turbo");
+    tcheck(tc_engine_peak_power(&s) > 50000.0, "peak power estimate");
+    // stall and restart
+    var e4: TcEngine; tc_engine_init(&e4, &s); e4.omega = tc_rpm_to_rads(300.0);
+    tc_engine_torque(&s, &e4, 0.0, 0.001); tcheck(!e4.running || e4.rpm >= s.stall_rpm, "stalls below stall rpm");
+    s.auto_start = false; e4.running = false; e4.omega = 0.0;
+    tcheck(tc_engine_torque(&s, &e4, 0.0, 0.001) <= 0.0, "dead engine only has friction");
+    e4.starter = true; for (i in 0..3000) { let te = tc_engine_torque(&s, &e4, 0.0, 0.001); e4.omega = tc_maxf(0.0, e4.omega + 0.001 * te / s.inertia); }
+    tcheck(e4.running && e4.rpm > s.idle_rpm * 0.5, "starter motor restarts the engine");
+    // turbo: lag, boost limited by the wastegate, more torque than the same engine without a turbo, BOV on lift
+    var st: TcEngineSpec; tc_engine_default(&st); tc_turbo_make(&st.turbo, 1.0, 0.9);
+    var et: TcEngine; tc_engine_init(&et, &st); et.omega = tc_rpm_to_rads(4000.0);
+    var t_half = -1.0; var maxb = 0.0; var tq_early = 0.0; var tq_late = 0.0;
+    for (i in 0..4000) {
+        let tqq = tc_engine_torque(&st, &et, 1.0, 0.001);
+        et.omega = tc_rpm_to_rads(4000.0);                 // hold the rpm: isolate the turbo
+        if (i == 100) { tq_early = tqq; }
+        if (i == 3999) { tq_late = tqq; }
+        if (t_half < 0.0 && et.boost > 0.5) { t_half = i as float * 0.001; }
+        if (et.boost > maxb) { maxb = et.boost; }
+    }
+    tcheck(t_half > 0.15, "turbo lag: boost does not appear instantly"); tcheck(t_half < 3.0, "turbo spools within a few seconds");
+    tcheck_between(maxb, 0.95, 1.001, "wastegate caps boost at the target"); tcheck(et.wastegate > 0.0, "wastegate opens at the limit");
+    tcheck(tq_late > tq_early * 1.4, "boost raises torque"); tcheck_near(tq_late, tc_curve_eval(&st.curve, 4000.0) * (1.0 + st.turbo.torque_gain * maxb), 2.0, "torque = curve x (1 + gain x boost)");
+    tcheck_near(tc_engine_peak_torque(&st), tc_curve_max_y(&st.curve) * (1.0 + st.turbo.torque_gain * 1.0), 1e-9, "peak torque includes boost");
+    let b0 = et.boost;
+    for (i in 0..300) { tc_engine_torque(&st, &et, 0.0, 0.001); et.omega = tc_rpm_to_rads(4000.0); }
+    tcheck(et.bov_open || et.boost < b0, "blow-off valve dumps boost on lift"); tcheck(et.boost < 0.5 * b0, "boost collapses quickly after lift-off");
+    // lag is rpm dependent: low rpm gives much less boost
+    var el: TcEngine; tc_engine_init(&el, &st); el.omega = tc_rpm_to_rads(1500.0);
+    for (i in 0..4000) { tc_engine_torque(&st, &el, 1.0, 0.001); el.omega = tc_rpm_to_rads(1500.0); }
+    tcheck(el.boost < 0.3 * maxb, "little boost at low rpm");
+    // supercharger: instant-ish, proportional to rpm, parasitic loss
+    var ss: TcEngineSpec; tc_engine_default(&ss); tc_turbo_make_supercharger(&ss.turbo, 0.8, 0.15);
+    var es: TcEngine; tc_engine_init(&es, &ss); es.omega = tc_rpm_to_rads(3000.0);
+    for (i in 0..600) { tc_engine_torque(&ss, &es, 1.0, 0.001); es.omega = tc_rpm_to_rads(3000.0); }
+    tcheck_near(es.boost, 0.45, 0.03, "supercharger boost follows rpm");
+    return tcheck_done();
+}

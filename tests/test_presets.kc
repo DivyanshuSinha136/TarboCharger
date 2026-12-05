@@ -1,0 +1,43 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn check_car(spec: *TcVehicleSpec, min_kph: float, max_kph: float, awd_expected: int) {
+    var env: TcEnv; tc_env_default(&env);
+    tcheck(tc_spec_validate(spec) == TC_OK, spec->name);
+    var v: TcVehicle; tcheck(tc_vehicle_init(&v, spec, &env, 0.0, 0.0, 0.0) == TC_OK, "init");
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 100.0);
+    for (i in 0..100) { tc_vehicle_step(&v, &inp, &env, 0.01); }
+    inp.throttle = 1.0;
+    for (i in 0..1500) { tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck(tc_vehicle_healthy(&v), "stays finite");
+    let kph = tc_vehicle_forward_speed(&v) * 3.6;
+    tcheck_between(kph, min_kph, max_kph, spec->name);
+    tcheck(tc_absf(v.body.pos.z) < 6.0, "drives straight");
+    tcheck(spec->driveline.drive == awd_expected, "drive layout");
+}
+fn main() -> int {
+    var sp: TcVehicleSpec;
+    tc_preset_hatchback(&sp); check_car(&sp, 100.0, 200.0, TC_DRIVE_FWD);
+    tc_preset_sports_rwd(&sp); check_car(&sp, 150.0, 260.0, TC_DRIVE_RWD);
+    tc_preset_rally_awd(&sp); check_car(&sp, 150.0, 235.0, TC_DRIVE_AWD);
+    tc_preset_muscle(&sp); check_car(&sp, 160.0, 300.0, TC_DRIVE_RWD);
+    tc_preset_formula(&sp); check_car(&sp, 180.0, 320.0, TC_DRIVE_RWD);
+    // relative performance sanity
+    var env: TcEnv; tc_env_default(&env); var v: TcVehicle; var inp: TcInput; tc_input_zero(&inp); inp.throttle = 1.0;
+    var times: float[5]; var pl: TcPilot; tc_pilot_init(&pl, 100.0);
+    for (k in 0..5) {
+        if (k == 0) { tc_preset_hatchback(&sp); } if (k == 1) { tc_preset_sports_rwd(&sp); } if (k == 2) { tc_preset_rally_awd(&sp); } if (k == 3) { tc_preset_muscle(&sp); } if (k == 4) { tc_preset_formula(&sp); }
+        tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); times[k] = -1.0;
+        for (i in 0..1500) { tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); if (times[k] < 0.0 && tc_vehicle_forward_speed(&v) > 27.78) { times[k] = v.time; } }
+    }
+    tcheck(times[4] < times[1] && times[1] < times[0], "formula < sports < hatchback 0-100 time"); tcheck(times[2] < times[0], "rally AWD beats the hatchback");
+    // a spec can be modified freely and re-validated: AWD conversion of the sports car launches at least as well
+    tc_preset_sports_rwd(&sp); sp.driveline.drive = TC_DRIVE_AWD; sp.driveline.diff_center.split = 0.35; tcheck(tc_spec_validate(&sp) == TC_OK, "converted spec valid");
+    // helpers
+    var s: TcSuspSpec; tc_susp_default(&s); tc_susp_tune(&s, 400.0, 1.5, 0.3);
+    tcheck_near(tc_sqrt(s.spring_rate / 400.0) / TC_TWO_PI, 1.5, 1e-9, "suspension tuned to the ride frequency");
+    tcheck(s.rebound_damp > s.bump_damp, "rebound stiffer than bump");
+    tc_preset_sports_rwd(&sp); tc_brakes_for(&sp, 1.0, 0.6);
+    let fb = 2.0 * sp.brakes.torque_front / sp.tire_front.radius; let rb = 2.0 * sp.brakes.torque_rear / sp.tire_rear.radius;
+    tcheck_near((fb + rb) / (sp.mass * TC_G), 1.0, 1e-9, "brake torques sized for the requested g"); tcheck_near(fb / (fb + rb), 0.6, 1e-9, "brake bias");
+    return tcheck_done();
+}

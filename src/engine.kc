@@ -1,0 +1,157 @@
+// TarboCharger -- engine.kc : internal-combustion engine with a forced-induction model (turbocharger or supercharger).
+//   * torque curve is the full-load NET crank torque at zero boost, in N*m versus rpm
+//   * closed-throttle friction gives engine braking, an idle governor holds idle rpm, a fuel-cut rev limiter
+//   * turbo: turbine speed state with exhaust-flow dependent lag, wastegate, blow-off valve
+import "math.kc";
+import "curve.kc";
+
+const TC_TURBO_NONE = 0;
+const TC_TURBO_TURBO = 1;
+const TC_TURBO_SUPERCHARGER = 2;
+
+struct TcTurboSpec {
+    kind: int,
+    target_boost: float,     // bar (gauge): wastegate set point
+    max_boost_raw: float,    // bar the compressor would make with the wastegate shut
+    spool_up: float,         // s, turbine time constant at full exhaust flow (lag)
+    spool_down: float,       // s, turbine run-down time constant
+    flow_threshold: float,   // 0..1 exhaust flow below which the turbine hardly spins
+    flow_full: float,        // 0..1 exhaust flow at which the turbine reaches full speed
+    torque_gain: float,      // relative torque gain per bar (about 0.85)
+    bov: bool,               // blow-off valve: dumps boost when the throttle closes
+    bov_decay: float,        // bar/s boost loss with BOV open
+    decay: float,            // bar/s natural boost loss
+    sc_boost_per_krpm: float,// supercharger: bar per 1000 rpm
+    sc_parasitic: float,     // supercharger: N*m of drive torque per bar
+}
+fn tc_turbo_none(t: *TcTurboSpec) {
+    t->kind = TC_TURBO_NONE; t->target_boost = 0.0; t->max_boost_raw = 0.0; t->spool_up = 1.0; t->spool_down = 0.6;
+    t->flow_threshold = 0.15; t->flow_full = 0.65; t->torque_gain = 0.85; t->bov = true; t->bov_decay = 8.0; t->decay = 1.5;
+    t->sc_boost_per_krpm = 0.0; t->sc_parasitic = 10.0;
+}
+fn tc_turbo_make(t: *TcTurboSpec, target_boost: float, spool_up: float) {
+    tc_turbo_none(t);
+    t->kind = TC_TURBO_TURBO; t->target_boost = target_boost; t->max_boost_raw = target_boost * 1.5; t->spool_up = spool_up;
+}
+fn tc_turbo_make_supercharger(t: *TcTurboSpec, target_boost: float, boost_per_krpm: float) {
+    tc_turbo_none(t);
+    t->kind = TC_TURBO_SUPERCHARGER; t->target_boost = target_boost; t->sc_boost_per_krpm = boost_per_krpm;
+}
+
+struct TcEngineSpec {
+    curve: TcCurve,          // rpm -> full-load torque (N*m), zero boost
+    idle_rpm: float, redline_rpm: float, limiter_rpm: float, stall_rpm: float,
+    inertia: float,          // kg*m^2 (crank + flywheel)
+    fric_a: float,           // N*m closed-throttle friction at 0 rpm
+    fric_b: float,           // N*m added per 1000 rpm
+    throttle_tau: float,     // s, throttle response
+    cut_time: float,         // s of fuel cut after hitting the limiter
+    starter_torque: float,
+    auto_start: bool,        // restart automatically after a stall
+    turbo: TcTurboSpec,
+}
+struct TcEngine {
+    omega: float, rpm: float,
+    throttle: float,         // filtered pedal
+    throttle_eff: float,     // what the engine actually used (idle governor, fuel cut)
+    torque: float,           // net crank torque produced last step
+    running: bool, starter: bool,
+    cut_timer: float, idle_int: float,
+    boost: float,            // bar gauge
+    spool: float,            // turbine speed 0..1
+    wastegate: float,        // 0 shut .. 1 wide open
+    bov_open: bool,
+    limiter_active: bool,
+}
+fn tc_engine_default(s: *TcEngineSpec) {
+    tc_curve_clear(&s->curve);
+    tc_curve_add(&s->curve, 1000.0, 120.0); tc_curve_add(&s->curve, 2500.0, 170.0); tc_curve_add(&s->curve, 4500.0, 190.0);
+    tc_curve_add(&s->curve, 6000.0, 170.0); tc_curve_add(&s->curve, 7000.0, 140.0);
+    s->idle_rpm = 850.0; s->redline_rpm = 6500.0; s->limiter_rpm = 6800.0; s->stall_rpm = 400.0;
+    s->inertia = 0.18; s->fric_a = 12.0; s->fric_b = 6.0; s->throttle_tau = 0.05; s->cut_time = 0.06;
+    s->starter_torque = 60.0; s->auto_start = true;
+    tc_turbo_none(&s->turbo);
+}
+fn tc_engine_init(e: *TcEngine, s: *TcEngineSpec) {
+    e->omega = tc_rpm_to_rads(s->idle_rpm); e->rpm = s->idle_rpm; e->throttle = 0.0; e->throttle_eff = 0.0; e->torque = 0.0;
+    e->running = true; e->starter = false; e->cut_timer = 0.0; e->idle_int = 0.0;
+    e->boost = 0.0; e->spool = 0.0; e->wastegate = 0.0; e->bov_open = false; e->limiter_active = false;
+}
+fn tc_engine_friction(s: *TcEngineSpec, rpm: float) -> float { return s->fric_a + s->fric_b * (rpm / 1000.0); }
+// highest torque the engine can make (full boost), N*m
+fn tc_engine_peak_torque(s: *TcEngineSpec) -> float {
+    var m = 1.0;
+    if (s->turbo.kind != TC_TURBO_NONE) { m = 1.0 + s->turbo.torque_gain * s->turbo.target_boost; }
+    return tc_curve_max_y(&s->curve) * m;
+}
+fn tc_engine_peak_power(s: *TcEngineSpec) -> float {   // watts, using steady-state full boost
+    var best = 0.0;
+    var m = 1.0;
+    if (s->turbo.kind != TC_TURBO_NONE) { m = 1.0 + s->turbo.torque_gain * s->turbo.target_boost; }
+    var r = s->idle_rpm;
+    while (r <= s->redline_rpm) {
+        let p = tc_curve_eval(&s->curve, r) * m * tc_rpm_to_rads(r);
+        if (p > best) { best = p; }
+        r += 100.0;
+    }
+    return best;
+}
+
+fn tc_turbo_update(t: *TcTurboSpec, e: *TcEngine, redline: float, dt: float) {
+    if (t->kind == TC_TURBO_NONE) { e->boost = 0.0; e->spool = 0.0; e->wastegate = 0.0; e->bov_open = false; return; }
+    let rpm_n = tc_sat(e->rpm / redline);
+    if (t->kind == TC_TURBO_SUPERCHARGER) {      // belt driven: boost follows rpm with a short lag, no wastegate lag
+        let target = tc_minf(t->target_boost, t->sc_boost_per_krpm * e->rpm / 1000.0);
+        e->boost += (target - e->boost) * tc_filter_k(0.12, dt);
+        e->spool = rpm_n; e->wastegate = 0.0; e->bov_open = false;
+        return;
+    }
+    let flow = e->running ? rpm_n * (0.15 + 0.85 * e->throttle_eff) : 0.0;
+    let s_target = tc_sat((flow - t->flow_threshold) / tc_maxf(0.05, t->flow_full - t->flow_threshold));
+    var tau = t->spool_down;
+    if (s_target > e->spool) { tau = t->spool_up / (0.25 + flow); }
+    e->spool += (s_target - e->spool) * tc_filter_k(tau, dt);
+    let raw = t->max_boost_raw * e->spool * e->spool;
+    var target = raw;
+    e->wastegate = 0.0;
+    if (raw > t->target_boost) { target = t->target_boost; e->wastegate = (raw - t->target_boost) / raw; }
+    e->bov_open = t->bov && e->throttle < 0.15 && e->boost > 0.1;
+    if (target >= e->boost) { e->boost = target; }                       // pressure builds as fast as the turbine allows
+    else { e->boost = tc_maxf(target, e->boost - (e->bov_open ? t->bov_decay : t->decay) * dt); }
+    if (e->bov_open) { e->spool = tc_maxf(0.0, e->spool - 0.5 * dt); }   // compressor unloads
+}
+
+// Net crank torque for this step. Updates throttle filter, idle governor, limiter, forced induction. Does not move omega.
+fn tc_engine_torque(s: *TcEngineSpec, e: *TcEngine, throttle_cmd: float, dt: float) -> float {
+    e->rpm = tc_rads_to_rpm(e->omega);
+    e->throttle += (tc_sat(throttle_cmd) - e->throttle) * tc_filter_k(s->throttle_tau, dt);
+    let fric = tc_engine_friction(s, e->rpm);
+    if (e->running && e->rpm < s->stall_rpm) { e->running = false; }
+    if (!e->running) {
+        e->throttle_eff = 0.0;
+        tc_turbo_update(&s->turbo, e, s->redline_rpm, dt);
+        var t = -fric;
+        if (e->starter || (s->auto_start && e->rpm < s->idle_rpm * 0.6)) {
+            t += s->starter_torque;
+            if (e->rpm > s->idle_rpm * 0.6) { e->running = true; }
+        }
+        e->torque = t;
+        return t;
+    }
+    // idle governor (PI) and rev limiter
+    let err = s->idle_rpm - e->rpm;
+    e->idle_int = tc_clampf(e->idle_int + err * 0.01 * dt, 0.0, 0.3);
+    let t_idle = tc_sat(0.003 * err + e->idle_int);
+    var th = tc_maxf(e->throttle, t_idle);
+    if (e->cut_timer > 0.0) { e->cut_timer -= dt; th = 0.0; e->limiter_active = true; }
+    else if (e->rpm >= s->limiter_rpm) { e->cut_timer = s->cut_time; th = 0.0; e->limiter_active = true; }
+    else { e->limiter_active = false; }
+    e->throttle_eff = th;
+    tc_turbo_update(&s->turbo, e, s->redline_rpm, dt);
+    var mult = 1.0;
+    if (s->turbo.kind != TC_TURBO_NONE) { mult = 1.0 + s->turbo.torque_gain * e->boost; }
+    var t = th * tc_curve_eval(&s->curve, e->rpm) * mult - (1.0 - th) * fric;
+    if (s->turbo.kind == TC_TURBO_SUPERCHARGER) { t -= s->turbo.sc_parasitic * e->boost; }
+    e->torque = t;
+    return t;
+}

@@ -1,0 +1,45 @@
+// Build a car from scratch: start from tc_spec_default(), change what you care about, validate, drive.
+// This one is a 1100 kg mid-engine roadster with a rev-happy 2.0 L turbo engine and a torque-sensing rear diff.
+import "tarbocharger.kc";
+
+fn main() -> int {
+    var s: TcVehicleSpec;
+    tc_spec_default(&s);                         // a sane mid-size RWD base
+    s.name = "Roadster 2.0T";
+    // chassis
+    s.mass = 1100.0; s.cg_to_front = 1.30; s.cg_to_rear = 1.15; s.cg_height = 0.45; s.length = 3.95; s.width = 1.73; s.height = 1.20;
+    s.track_front = 1.48; s.track_rear = 1.50; s.ground_clearance = 0.11;
+    // engine: torque curve (rpm, N*m at zero boost) + a small turbo
+    tc_curve_clear(&s.engine.curve);
+    tc_curve_add(&s.engine.curve, 1500.0, 90.0);  tc_curve_add(&s.engine.curve, 3000.0, 140.0); tc_curve_add(&s.engine.curve, 4500.0, 165.0);
+    tc_curve_add(&s.engine.curve, 6500.0, 160.0); tc_curve_add(&s.engine.curve, 7500.0, 135.0);
+    s.engine.idle_rpm = 900.0; s.engine.redline_rpm = 7200.0; s.engine.limiter_rpm = 7500.0; s.engine.inertia = 0.15;
+    tc_turbo_make(&s.engine.turbo, 0.9, 0.6);    // 0.9 bar, 0.6 s turbine time constant
+    // gearbox (6 speed) and a torque-sensing rear differential
+    s.gearbox.n = 6;
+    s.gearbox.ratio[0] = 3.5; s.gearbox.ratio[1] = 2.2; s.gearbox.ratio[2] = 1.6; s.gearbox.ratio[3] = 1.25; s.gearbox.ratio[4] = 1.0; s.gearbox.ratio[5] = 0.8;
+    s.gearbox.final_drive = 3.9;
+    tc_diff_torsen(&s.driveline.diff_rear, 2.8);
+    // suspension: ride frequency 1.7 Hz front / 1.8 Hz rear, damping ratio 0.35; brakes for 1.1 g with 64 % on the front axle
+    tc_susp_tune(&s.susp_front, 0.5 * s.mass * 0.53 * 0.88, 1.7, 0.35);
+    tc_susp_tune(&s.susp_rear, 0.5 * s.mass * 0.47 * 0.88, 1.8, 0.35);
+    tc_brakes_for(&s, 1.1, 0.64);
+    tc_spec_autofit(&s);                          // clutch size + shift map from the engine
+
+    let err = tc_spec_validate(&s);
+    if (err != TC_OK) { printf("invalid spec: %s\n", tc_error_text(err)); return 1; }
+    printf("%s: %.0f hp, %.0f N*m peak (with boost)\n", s.name, tc_w_to_hp(tc_engine_peak_power(&s.engine)), tc_engine_peak_torque(&s.engine));
+
+    var env: TcEnv; tc_env_default(&env);
+    var v: TcVehicle; tc_vehicle_init(&v, &s, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); inp.throttle = 1.0;
+    var pl: TcPilot; tc_pilot_init(&pl, 100.0); var t: TcTelemetry; var t100 = -1.0;
+    for (i in 0..1000) {
+        tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp);
+        tc_vehicle_step(&v, &inp, &env, 0.01);
+        if (t100 < 0.0 && tc_vehicle_forward_speed(&v) * 3.6 >= 100.0) { t100 = v.time; }
+        if (i % 100 == 0) { tc_telemetry_get(&v, &t); tc_telemetry_print(&t); }
+    }
+    printf("0-100 km/h: %.2f s\n", t100);
+    return 0;
+}

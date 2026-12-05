@@ -1,0 +1,114 @@
+// TarboCharger -- surface.kc : road surface table, ground description (plane/slope/patches/heightfield) and the environment.
+import "vec.kc";
+
+const TC_SURF_MAX = 16;
+const TC_SURF_ASPHALT = 0;
+const TC_SURF_WET = 1;
+const TC_SURF_CONCRETE = 2;
+const TC_SURF_GRAVEL = 3;
+const TC_SURF_DIRT = 4;
+const TC_SURF_GRASS = 5;
+const TC_SURF_SNOW = 6;
+const TC_SURF_ICE = 7;
+const TC_SURF_SAND = 8;
+const TC_SURF_MUD = 9;
+
+struct TcSurface {
+    name: *u8,
+    grip: float,        // multiplies the tire's peak friction
+    stiffness: float,   // multiplies the tire's slip stiffness (B factor)
+    rolling: float,     // extra rolling resistance coefficient
+}
+struct TcSurfaceTable { n: int, s: TcSurface[TC_SURF_MAX] }
+
+fn tc_surface_set(t: *TcSurfaceTable, i: int, name: *u8, grip: float, stiffness: float, rolling: float) {
+    if (i < 0 || i >= TC_SURF_MAX) { return; }
+    t->s[i].name = name; t->s[i].grip = grip; t->s[i].stiffness = stiffness; t->s[i].rolling = rolling;
+    if (i >= t->n) { t->n = i + 1; }
+}
+fn tc_surfaces_default(t: *TcSurfaceTable) {
+    t->n = 0;
+    tc_surface_set(t, TC_SURF_ASPHALT, "asphalt", 1.00, 1.00, 0.000);
+    tc_surface_set(t, TC_SURF_WET, "wet asphalt", 0.72, 0.90, 0.002);
+    tc_surface_set(t, TC_SURF_CONCRETE, "concrete", 0.95, 1.00, 0.000);
+    tc_surface_set(t, TC_SURF_GRAVEL, "gravel", 0.60, 0.60, 0.025);
+    tc_surface_set(t, TC_SURF_DIRT, "dirt", 0.68, 0.70, 0.030);
+    tc_surface_set(t, TC_SURF_GRASS, "grass", 0.50, 0.60, 0.050);
+    tc_surface_set(t, TC_SURF_SNOW, "snow", 0.30, 0.50, 0.030);
+    tc_surface_set(t, TC_SURF_ICE, "ice", 0.12, 0.45, 0.000);
+    tc_surface_set(t, TC_SURF_SAND, "sand", 0.55, 0.50, 0.120);
+    tc_surface_set(t, TC_SURF_MUD, "mud", 0.40, 0.50, 0.090);
+}
+fn tc_surface_name(t: *TcSurfaceTable, i: int) -> *u8 {
+    if (i < 0 || i >= t->n) { return "unknown"; }
+    return t->s[i].name;
+}
+
+struct TcPatch { x0: float, z0: float, x1: float, z1: float, surface: int }
+const TC_PATCH_MAX = 16;
+
+struct TcGroundHit { height: float, normal: TcVec3, surface: int }
+
+// ground height = base + slope_x*x + slope_z*z (+ heightfield(x, z) if has_hf). Patches override the surface type.
+struct TcGround {
+    base: float,
+    slope_x: float,
+    slope_z: float,
+    surface: int,
+    npatch: int,
+    patches: TcPatch[TC_PATCH_MAX],
+    has_hf: bool,
+    hf: fn(float, float) -> float,
+}
+fn tc_ground_flat(g: *TcGround, height: float, surface: int) {
+    g->base = height; g->slope_x = 0.0; g->slope_z = 0.0; g->surface = surface; g->npatch = 0; g->has_hf = false;
+}
+// a uniform incline: rise per metre along +X (uphill ahead) and +Z
+fn tc_ground_set_slope(g: *TcGround, rise_x: float, rise_z: float) { g->slope_x = rise_x; g->slope_z = rise_z; }
+fn tc_ground_add_patch(g: *TcGround, x0: float, z0: float, x1: float, z1: float, surface: int) -> bool {
+    if (g->npatch >= TC_PATCH_MAX) { return false; }
+    let i = g->npatch;
+    g->patches[i].x0 = tc_minf(x0, x1); g->patches[i].x1 = tc_maxf(x0, x1);
+    g->patches[i].z0 = tc_minf(z0, z1); g->patches[i].z1 = tc_maxf(z0, z1);
+    g->patches[i].surface = surface; g->npatch++;
+    return true;
+}
+fn tc_ground_set_heightfield(g: *TcGround, f: fn(float, float) -> float) { g->hf = f; g->has_hf = true; }
+
+fn tc_ground_height(g: *TcGround, x: float, z: float) -> float {
+    var h = g->base + g->slope_x * x + g->slope_z * z;
+    if (g->has_hf) { h += g->hf(x, z); }
+    return h;
+}
+fn tc_ground_query(g: *TcGround, x: float, z: float, out: *TcGroundHit) {
+    out->height = tc_ground_height(g, x, z);
+    if (g->has_hf) {
+        let e = 0.05;
+        let dx = (tc_ground_height(g, x + e, z) - tc_ground_height(g, x - e, z)) / (2.0 * e);
+        let dz = (tc_ground_height(g, x, z + e) - tc_ground_height(g, x, z - e)) / (2.0 * e);
+        out->normal = tc_v3_norm(tc_v3(-dx, 1.0, -dz));
+    } else {
+        out->normal = tc_v3_norm(tc_v3(-g->slope_x, 1.0, -g->slope_z));
+    }
+    out->surface = g->surface;
+    var i = g->npatch - 1;
+    while (i >= 0) {         // the newest patch wins
+        if (x >= g->patches[i].x0 && x <= g->patches[i].x1 && z >= g->patches[i].z0 && z <= g->patches[i].z1) { out->surface = g->patches[i].surface; return; }
+        i--;
+    }
+}
+
+// everything outside the vehicle that affects it
+struct TcEnv {
+    gravity: float,
+    air_density: float,
+    wind: TcVec3,           // world-space wind velocity (m/s)
+    ambient_temp: float,    // deg C
+    ground: TcGround,
+    surfaces: TcSurfaceTable,
+}
+fn tc_env_default(e: *TcEnv) {
+    e->gravity = TC_G; e->air_density = TC_AIR_DENSITY; e->wind = tc_v3_zero(); e->ambient_temp = 20.0;
+    tc_ground_flat(&e->ground, 0.0, TC_SURF_ASPHALT);
+    tc_surfaces_default(&e->surfaces);
+}

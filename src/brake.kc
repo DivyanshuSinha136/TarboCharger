@@ -1,0 +1,50 @@
+// TarboCharger -- brake.kc : disc brakes with front/rear torque, handbrake, per-wheel ABS and thermal fade.
+import "math.kc";
+
+struct TcBrakeSpec {
+    torque_front: float, torque_rear: float,   // N*m per wheel at full pedal (sets the brake bias)
+    handbrake_torque: float,                   // N*m per rear wheel
+    abs_enabled: bool,
+    abs_slip: float,                           // slip ratio (negative direction) at which ABS releases pressure
+    abs_min_speed: float,                      // m/s below which ABS is inactive
+    abs_down: float, abs_up: float,            // pressure release / re-apply rate (1/s)
+    disc_heat_cap: float,                      // J/K per disc
+    disc_cool_base: float, disc_cool_speed: float,   // W/K, W/K per m/s
+    fade_start: float, fade_end: float,        // deg C where friction starts / finishes dropping
+    fade_min: float,                           // friction factor when fully faded
+}
+struct TcBrakeState {
+    pressure: float[4],      // ABS modulated pressure 0..1
+    temp: float[4],          // disc temperature (deg C)
+    abs_active: int[4],      // 1 while ABS is releasing this wheel
+    torque: float[4],        // last applied torque (N*m, magnitude)
+}
+fn tc_brake_default(b: *TcBrakeSpec) {
+    b->torque_front = 1800.0; b->torque_rear = 900.0; b->handbrake_torque = 1400.0;
+    b->abs_enabled = true; b->abs_slip = 0.14; b->abs_min_speed = 3.0; b->abs_down = 30.0; b->abs_up = 14.0;
+    b->disc_heat_cap = 4500.0; b->disc_cool_base = 12.0; b->disc_cool_speed = 3.5;
+    b->fade_start = 450.0; b->fade_end = 750.0; b->fade_min = 0.55;
+}
+fn tc_brake_init(s: *TcBrakeState, ambient: float) {
+    for (i in 0..4) { s->pressure[i] = 1.0; s->temp[i] = ambient; s->abs_active[i] = 0; s->torque[i] = 0.0; }
+}
+// brake torque magnitude (>= 0) for wheel i. demand = max(pedal, ESC request). kappa: raw slip ratio of the wheel.
+fn tc_brake_torque(b: *TcBrakeSpec, s: *TcBrakeState, i: int, pedal: float, esc: float, handbrake: float,
+                   kappa: float, omega: float, speed: float, ambient: float, dt: float) -> float {
+    let demand = tc_maxf(tc_sat(pedal), tc_sat(esc));
+    s->abs_active[i] = 0;
+    if (b->abs_enabled && demand > 0.05 && speed > b->abs_min_speed && kappa < -b->abs_slip) {
+        s->pressure[i] = tc_maxf(0.0, s->pressure[i] - b->abs_down * dt); s->abs_active[i] = 1;
+    } else {
+        s->pressure[i] = tc_minf(1.0, s->pressure[i] + b->abs_up * dt);
+    }
+    let fade = 1.0 - (1.0 - b->fade_min) * tc_smoothstep(b->fade_start, b->fade_end, s->temp[i]);
+    let maxt = i < 2 ? b->torque_front : b->torque_rear;
+    var t = demand * s->pressure[i] * maxt * fade;
+    if (i >= 2) { t += tc_sat(handbrake) * b->handbrake_torque; }
+    // disc heating
+    let cool = (b->disc_cool_base + b->disc_cool_speed * speed) * (s->temp[i] - ambient);
+    s->temp[i] += (t * tc_absf(omega) - cool) * dt / b->disc_heat_cap;
+    s->torque[i] = t;
+    return t;
+}

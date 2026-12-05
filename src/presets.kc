@@ -1,0 +1,178 @@
+// TarboCharger -- presets.kc : ready-made cars and the helpers used to tune your own.
+import "vehicle.kc";
+
+// ---- tuning helpers --------------------------------------------------------------------------------------------------
+// set the spring and damper from the sprung corner mass, the ride frequency (Hz, 1.2 comfort .. 3+ race) and a damping ratio (0.25..0.45)
+fn tc_susp_tune(s: *TcSuspSpec, corner_mass: float, freq_hz: float, damping_ratio: float) {
+    let w = TC_TWO_PI * freq_hz;
+    s->spring_rate = corner_mass * w * w;
+    let ccrit = 2.0 * tc_sqrt(s->spring_rate * corner_mass);
+    s->bump_damp = 0.8 * damping_ratio * ccrit;
+    s->rebound_damp = 1.2 * damping_ratio * ccrit;
+    s->fast_bump = 0.4 * s->bump_damp; s->fast_rebound = 0.4 * s->rebound_damp;
+    s->bumpstop_rate = 8.0 * s->spring_rate;
+    s->bumpstop_damp = 1.4 * tc_sqrt(s->bumpstop_rate * corner_mass);      // ~70 % of critical
+    s->spring_progressive = 6.0 * s->spring_rate / (s->travel_bump * s->travel_bump);   // roughly doubles the rate at the bump stop
+}
+// brake torques for a given peak deceleration (g) and front share of the braking force
+fn tc_brakes_for(s: *TcVehicleSpec, peak_g: float, front_share: float) {
+    let f = peak_g * s->mass * TC_G;
+    s->brakes.torque_front = 0.5 * f * front_share * s->tire_front.radius;
+    s->brakes.torque_rear = 0.5 * f * (1.0 - front_share) * s->tire_rear.radius;
+    s->brakes.handbrake_torque = 1.5 * s->brakes.torque_rear;
+}
+// clutch capacity and bite points from the engine; shift map from the redline. Call after the engine is final.
+fn tc_spec_autofit(s: *TcVehicleSpec) {
+    let e = &s->engine;
+    s->clutch.max_torque = 1.35 * tc_engine_peak_torque(e);
+    s->clutch.bite_rpm = e->idle_rpm * 0.95;
+    s->clutch.lock_rpm = e->idle_rpm + 0.22 * (e->redline_rpm - e->idle_rpm);
+    s->clutch.launch_rpm = s->clutch.lock_rpm;
+    s->gearbox.up_rpm_full = e->redline_rpm * 0.97;
+    s->gearbox.up_rpm_light = e->idle_rpm + 0.38 * (e->redline_rpm - e->idle_rpm);
+    s->gearbox.down_rpm_full = e->idle_rpm + 0.50 * (e->redline_rpm - e->idle_rpm);
+    s->gearbox.down_rpm_light = e->idle_rpm + 0.10 * (e->redline_rpm - e->idle_rpm);
+}
+// a neutral, drivable mid-size RWD car with default components. Every preset starts from this.
+fn tc_spec_default(s: *TcVehicleSpec) {
+    s->name = "default";
+    s->mass = 1400.0; s->cg_to_front = 1.25; s->cg_to_rear = 1.35; s->track_front = 1.52; s->track_rear = 1.52;
+    s->cg_height = 0.52; s->length = 4.4; s->width = 1.80; s->height = 1.35; s->ground_clearance = 0.12; s->inertia_scale = 1.0;
+    s->body_stiffness = 300000.0; s->body_damping = 5000.0; s->body_friction = 0.55;
+    tc_engine_default(&s->engine);
+    tc_clutch_default(&s->clutch);
+    tc_gearbox_default(&s->gearbox);
+    tc_drivetrain_default(&s->driveline, TC_DRIVE_RWD);
+    tc_tire_spec_default(&s->tire_front); tc_tire_spec_default(&s->tire_rear);
+    tc_susp_default(&s->susp_front); tc_susp_default(&s->susp_rear);
+    tc_brake_default(&s->brakes);
+    tc_aero_default(&s->aero);
+    tc_steer_default(&s->steer);
+    tc_assist_default(&s->assist);
+    tc_susp_tune(&s->susp_front, 0.5 * s->mass * 0.52 * 0.88, 1.55, 0.32);
+    tc_susp_tune(&s->susp_rear, 0.5 * s->mass * 0.48 * 0.88, 1.60, 0.32);
+    tc_brakes_for(s, 1.1, 0.65);
+    tc_spec_autofit(s);
+}
+
+fn tc_curve6(c: *TcCurve, r0: float, t0: float, r1: float, t1: float, r2: float, t2: float, r3: float, t3: float, r4: float, t4: float, r5: float, t5: float) {
+    tc_curve_clear(c);
+    tc_curve_add(c, r0, t0); tc_curve_add(c, r1, t1); tc_curve_add(c, r2, t2); tc_curve_add(c, r3, t3); tc_curve_add(c, r4, t4); tc_curve_add(c, r5, t5);
+}
+
+// 1.4 L turbo front-wheel-drive hatchback, ~130 hp
+fn tc_preset_hatchback(s: *TcVehicleSpec) {
+    tc_spec_default(s);
+    s->name = "Hatchback 1.4T FWD";
+    s->mass = 1180.0; s->cg_to_front = 1.00; s->cg_to_rear = 1.55; s->track_front = 1.50; s->track_rear = 1.48;
+    s->cg_height = 0.50; s->length = 4.05; s->width = 1.74; s->height = 1.45; s->ground_clearance = 0.13;
+    tc_curve6(&s->engine.curve, 1000.0, 75.0, 2000.0, 105.0, 3000.0, 128.0, 4500.0, 145.0, 5500.0, 138.0, 6500.0, 115.0);
+    s->engine.idle_rpm = 850.0; s->engine.redline_rpm = 6300.0; s->engine.limiter_rpm = 6600.0; s->engine.inertia = 0.16;
+    tc_turbo_make(&s->engine.turbo, 0.55, 0.7); s->engine.turbo.flow_threshold = 0.12;
+    s->gearbox.n = 6;
+    s->gearbox.ratio[0] = 3.62; s->gearbox.ratio[1] = 2.04; s->gearbox.ratio[2] = 1.36; s->gearbox.ratio[3] = 1.03; s->gearbox.ratio[4] = 0.84; s->gearbox.ratio[5] = 0.69;
+    s->gearbox.final_drive = 3.94; s->gearbox.reverse = 3.55;
+    tc_drivetrain_default(&s->driveline, TC_DRIVE_FWD);
+    s->tire_front.radius = 0.30; s->tire_rear.radius = 0.30; s->tire_front.fz0 = 3500.0; s->tire_rear.fz0 = 3000.0;
+    s->tire_front.lon_d = 0.98; s->tire_front.lat_d = 0.95; s->tire_rear.lon_d = 0.98; s->tire_rear.lat_d = 0.95;
+    s->aero.drag_cda = 0.66; s->aero.cl_front = 0.0; s->aero.cl_rear = 0.04;
+    tc_susp_tune(&s->susp_front, 0.5 * s->mass * 0.60 * 0.88, 1.35, 0.30);
+    tc_susp_tune(&s->susp_rear, 0.5 * s->mass * 0.40 * 0.88, 1.45, 0.30);
+    s->susp_front.arb_rate = 9000.0; s->susp_rear.arb_rate = 3000.0;
+    tc_brakes_for(s, 1.0, 0.72);
+    tc_spec_autofit(s);
+}
+// 3.0 L naturally aspirated rear-wheel-drive sports coupe, ~300 hp, torque-sensing LSD
+fn tc_preset_sports_rwd(s: *TcVehicleSpec) {
+    tc_spec_default(s);
+    s->name = "Sports Coupe NA RWD";
+    s->mass = 1420.0; s->cg_to_front = 1.28; s->cg_to_rear = 1.32; s->cg_height = 0.50;
+    tc_curve6(&s->engine.curve, 1500.0, 250.0, 3000.0, 315.0, 4500.0, 350.0, 6000.0, 370.0, 7000.0, 345.0, 8000.0, 290.0);
+    s->engine.idle_rpm = 900.0; s->engine.redline_rpm = 7600.0; s->engine.limiter_rpm = 7900.0; s->engine.inertia = 0.20;
+    s->gearbox.n = 6;
+    s->gearbox.ratio[0] = 3.60; s->gearbox.ratio[1] = 2.19; s->gearbox.ratio[2] = 1.62; s->gearbox.ratio[3] = 1.27; s->gearbox.ratio[4] = 1.00; s->gearbox.ratio[5] = 0.82;
+    s->gearbox.final_drive = 3.73; s->gearbox.shift_time = 0.18;
+    tc_diff_lsd(&s->driveline.diff_rear, 60.0, 0.35, 0.20);
+    s->tire_front.radius = 0.33; s->tire_rear.radius = 0.335; s->tire_front.width = 0.245; s->tire_rear.width = 0.275;
+    s->tire_front.fz0 = 3800.0; s->tire_rear.fz0 = 4000.0; s->tire_front.lat_d = 1.08; s->tire_rear.lat_d = 1.12; s->tire_front.lon_d = 1.10; s->tire_rear.lon_d = 1.14;
+    s->aero.drag_cda = 0.65; s->aero.cl_front = 0.06; s->aero.cl_rear = 0.14;
+    s->susp_front.arb_rate = 16000.0; s->susp_rear.arb_rate = 9000.0;
+    tc_brakes_for(s, 1.15, 0.64);
+    tc_spec_autofit(s);
+}
+// 2.0 L turbo all-wheel-drive rally car, ~310 hp, centre and rear LSD, long-travel suspension, rough-surface tires
+fn tc_preset_rally_awd(s: *TcVehicleSpec) {
+    tc_spec_default(s);
+    s->name = "Rally 2.0T AWD";
+    s->mass = 1330.0; s->cg_to_front = 1.28; s->cg_to_rear = 1.32; s->cg_height = 0.58; s->ground_clearance = 0.20; s->length = 4.35; s->height = 1.42;
+    tc_curve6(&s->engine.curve, 1500.0, 150.0, 2500.0, 185.0, 3500.0, 200.0, 5000.0, 195.0, 6000.0, 175.0, 7000.0, 145.0);
+    s->engine.idle_rpm = 900.0; s->engine.redline_rpm = 6800.0; s->engine.limiter_rpm = 7000.0; s->engine.inertia = 0.17;
+    tc_turbo_make(&s->engine.turbo, 1.10, 0.55); s->engine.turbo.flow_threshold = 0.10;
+    s->gearbox.n = 6; s->gearbox.shift_time = 0.15;
+    s->gearbox.ratio[0] = 3.45; s->gearbox.ratio[1] = 2.20; s->gearbox.ratio[2] = 1.62; s->gearbox.ratio[3] = 1.28; s->gearbox.ratio[4] = 1.03; s->gearbox.ratio[5] = 0.86;
+    s->gearbox.final_drive = 4.10;
+    tc_drivetrain_default(&s->driveline, TC_DRIVE_AWD);
+    s->driveline.diff_center.kind = TC_DIFF_LSD; s->driveline.diff_center.split = 0.42; s->driveline.diff_center.preload = 80.0; s->driveline.diff_center.power_ramp = 0.30; s->driveline.diff_center.coast_ramp = 0.15;
+    tc_diff_lsd(&s->driveline.diff_front, 40.0, 0.25, 0.15);
+    tc_diff_lsd(&s->driveline.diff_rear, 50.0, 0.30, 0.20);
+    s->tire_front.radius = 0.31; s->tire_rear.radius = 0.31; s->tire_front.width = 0.215; s->tire_rear.width = 0.215;
+    s->tire_front.fz0 = 3500.0; s->tire_rear.fz0 = 3500.0; s->tire_front.lon_d = 1.05; s->tire_rear.lon_d = 1.05; s->tire_front.lat_d = 1.0; s->tire_rear.lat_d = 1.0;
+    s->susp_front.travel_bump = 0.14; s->susp_front.travel_droop = 0.16; s->susp_rear.travel_bump = 0.14; s->susp_rear.travel_droop = 0.16;
+    s->susp_front.mount_y = 0.10; s->susp_rear.mount_y = 0.10;
+    tc_susp_tune(&s->susp_front, 0.5 * s->mass * 0.54 * 0.88, 1.35, 0.35);
+    tc_susp_tune(&s->susp_rear, 0.5 * s->mass * 0.46 * 0.88, 1.40, 0.35);
+    s->susp_front.arb_rate = 6000.0; s->susp_rear.arb_rate = 3500.0;
+    s->aero.drag_cda = 0.80; s->aero.cl_front = 0.0; s->aero.cl_rear = 0.10; s->steer.max_angle = tc_deg_to_rad(36.0);
+    tc_brakes_for(s, 1.1, 0.68);
+    tc_spec_autofit(s);
+}
+// 6.2 L supercharged V8 rear-wheel-drive muscle car, ~600 hp, heavy
+fn tc_preset_muscle(s: *TcVehicleSpec) {
+    tc_spec_default(s);
+    s->name = "Muscle V8 SC RWD";
+    s->mass = 1780.0; s->cg_to_front = 1.38; s->cg_to_rear = 1.32; s->cg_height = 0.55; s->length = 4.8; s->width = 1.90; s->height = 1.35;
+    tc_curve6(&s->engine.curve, 1200.0, 430.0, 2500.0, 520.0, 4000.0, 590.0, 5200.0, 600.0, 6200.0, 540.0, 6800.0, 450.0);
+    s->engine.idle_rpm = 700.0; s->engine.redline_rpm = 6400.0; s->engine.limiter_rpm = 6600.0; s->engine.inertia = 0.30; s->engine.stall_rpm = 350.0;
+    tc_turbo_make_supercharger(&s->engine.turbo, 0.50, 0.12);       // belt-driven: boost follows rpm, no lag
+    s->gearbox.n = 6; s->gearbox.shift_time = 0.22;
+    s->gearbox.ratio[0] = 2.97; s->gearbox.ratio[1] = 2.07; s->gearbox.ratio[2] = 1.43; s->gearbox.ratio[3] = 1.00; s->gearbox.ratio[4] = 0.84; s->gearbox.ratio[5] = 0.57;
+    s->gearbox.final_drive = 3.73;
+    tc_diff_lsd(&s->driveline.diff_rear, 90.0, 0.45, 0.25);
+    s->tire_front.radius = 0.34; s->tire_rear.radius = 0.345; s->tire_front.width = 0.275; s->tire_rear.width = 0.305;
+    s->tire_front.fz0 = 4500.0; s->tire_rear.fz0 = 4500.0; s->tire_front.lat_d = 1.02; s->tire_rear.lat_d = 1.05; s->tire_front.lon_d = 1.08; s->tire_rear.lon_d = 1.12;
+    s->aero.drag_cda = 0.78; s->aero.cl_front = 0.0; s->aero.cl_rear = 0.05;
+    s->susp_front.arb_rate = 18000.0; s->susp_rear.arb_rate = 7000.0;
+    tc_brakes_for(s, 1.05, 0.62);
+    tc_spec_autofit(s);
+}
+// open-wheel track car: light, huge downforce, fast sequential shifts, ~750 hp
+fn tc_preset_formula(s: *TcVehicleSpec) {
+    tc_spec_default(s);
+    s->name = "Formula Open-Wheel";
+    s->mass = 800.0; s->cg_to_front = 1.55; s->cg_to_rear = 1.75; s->track_front = 1.60; s->track_rear = 1.55; s->cg_height = 0.30;
+    s->length = 5.2; s->width = 2.0; s->height = 0.95; s->ground_clearance = 0.06; s->inertia_scale = 0.8;
+    tc_curve6(&s->engine.curve, 4000.0, 220.0, 6000.0, 260.0, 8000.0, 300.0, 10000.0, 320.0, 12000.0, 310.0, 14000.0, 250.0);
+    s->engine.idle_rpm = 4500.0; s->engine.redline_rpm = 13000.0; s->engine.limiter_rpm = 13500.0; s->engine.inertia = 0.06; s->engine.stall_rpm = 1500.0;
+    s->engine.throttle_tau = 0.02;
+    tc_turbo_make(&s->engine.turbo, 0.55, 0.25); s->engine.turbo.flow_threshold = 0.05;
+    s->gearbox.n = 8; s->gearbox.shift_time = 0.05; s->gearbox.min_hold = 0.35;
+    s->gearbox.ratio[0] = 3.20; s->gearbox.ratio[1] = 2.40; s->gearbox.ratio[2] = 1.90; s->gearbox.ratio[3] = 1.58; s->gearbox.ratio[4] = 1.36; s->gearbox.ratio[5] = 1.18; s->gearbox.ratio[6] = 1.05; s->gearbox.ratio[7] = 0.95;
+    s->gearbox.final_drive = 3.30; s->gearbox.efficiency = 0.96;
+    tc_diff_lsd(&s->driveline.diff_rear, 120.0, 0.60, 0.40);
+    s->tire_front.radius = 0.33; s->tire_rear.radius = 0.35; s->tire_front.width = 0.30; s->tire_rear.width = 0.40;
+    s->tire_front.fz0 = 5500.0; s->tire_rear.fz0 = 6500.0;
+    s->tire_front.lon_d = 1.55; s->tire_rear.lon_d = 1.65; s->tire_front.lat_d = 1.65; s->tire_rear.lat_d = 1.75;
+    s->tire_front.lon_b = 14.0; s->tire_rear.lon_b = 14.0; s->tire_front.lat_b = 13.0; s->tire_rear.lat_b = 13.0; s->tire_front.load_sens = 0.15; s->tire_rear.load_sens = 0.15;
+    s->tire_front.relax_lat = 0.25; s->tire_rear.relax_lat = 0.25; s->tire_front.temp_opt = 100.0; s->tire_rear.temp_opt = 100.0;
+    s->susp_front.travel_bump = 0.03; s->susp_front.travel_droop = 0.05; s->susp_rear.travel_bump = 0.03; s->susp_rear.travel_droop = 0.05;
+    s->susp_front.mount_y = 0.12; s->susp_rear.mount_y = 0.12;
+    tc_susp_tune(&s->susp_front, 0.5 * s->mass * 0.46 * 0.85, 3.2, 0.40);
+    tc_susp_tune(&s->susp_rear, 0.5 * s->mass * 0.54 * 0.85, 3.0, 0.40);
+    s->susp_front.arb_rate = 40000.0; s->susp_rear.arb_rate = 30000.0;
+    s->aero.drag_cda = 0.95; s->aero.cl_front = 1.5; s->aero.cl_rear = 2.2; s->aero.front_x = 1.7; s->aero.rear_x = -1.9; s->aero.side_cda = 2.0;
+    s->steer.max_angle = tc_deg_to_rad(20.0); s->steer.speed_ref = 60.0; s->steer.lock_to_lock = 2.0 * TC_PI;
+    tc_brakes_for(s, 2.0, 0.58);
+    s->brakes.disc_heat_cap = 12000.0; s->brakes.fade_start = 700.0; s->brakes.fade_end = 1000.0;
+    tc_spec_autofit(s);
+    s->clutch.bite_rpm = 5200.0; s->clutch.lock_rpm = 7500.0; s->clutch.launch_rpm = 6500.0;   // race clutch: no idle creep
+}

@@ -1,0 +1,28 @@
+// Steady-state cornering: the pilot drives a 50 m radius circle, adding 0.5 m/s every 2 s until the car lets go.
+import "tarbocharger.kc";
+
+fn skidpad(spec: *TcVehicleSpec) {
+    var env: TcEnv; tc_env_default(&env);
+    var v: TcVehicle; tc_vehicle_init(&v, spec, &env, 50.0, 0.0, TC_HALF_PI);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 8.0);
+    var t: TcTelemetry; var best = 0.0; var tgt = 8.0; var at = 0.0;
+    for (i in 0..9000) {
+        if (i % 200 == 0) { tgt += 0.5; }
+        pl.target_speed = tgt;
+        tc_pilot_circle(&pl, &v, 0.0, 0.0, 50.0, true, 0.01, &inp);
+        tc_vehicle_step(&v, &inp, &env, 0.01); tc_telemetry_get(&v, &t);
+        let r = tc_sqrt(v.body.pos.x * v.body.pos.x + v.body.pos.z * v.body.pos.z);
+        if (tc_absf(r - 50.0) > 8.0) { break; }
+        if (i > 500 && tc_absf(t.g_lat) > best) { best = tc_absf(t.g_lat); at = t.speed_kph; }
+    }
+    printf("%-22s %.2f g lateral at %.0f km/h  (limit reached at %.0f km/h)\n", spec->name, best, at, t.speed_kph);
+}
+fn main() -> int {
+    var sp: TcVehicleSpec;
+    tc_preset_hatchback(&sp); skidpad(&sp);
+    tc_preset_sports_rwd(&sp); skidpad(&sp);
+    tc_preset_rally_awd(&sp); skidpad(&sp);
+    tc_preset_muscle(&sp); skidpad(&sp);
+    tc_preset_formula(&sp); skidpad(&sp);
+    return 0;
+}

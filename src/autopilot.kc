@@ -1,0 +1,47 @@
+// TarboCharger -- autopilot.kc : a small driver (speed PI controller + pure-pursuit steering). Used by the examples and tests;
+// handy for AI traffic or as a baseline for your own controllers.
+import "vehicle.kc";
+
+struct TcPilot {
+    target_speed: float,     // m/s
+    kp: float, ki: float,    // speed controller
+    integral: float,
+    lookahead_min: float, lookahead_gain: float,   // lookahead = min + gain * speed (m)
+    brake_gain: float,
+}
+fn tc_pilot_init(p: *TcPilot, target_speed: float) {
+    p->target_speed = target_speed; p->kp = 0.35; p->ki = 0.08; p->integral = 0.0;
+    p->lookahead_min = 4.0; p->lookahead_gain = 0.35; p->brake_gain = 0.25;
+}
+fn tc_pilot_speed(p: *TcPilot, v: *TcVehicle, dt: float, out: *TcInput) {
+    let err = p->target_speed - tc_vehicle_forward_speed(v);
+    p->integral = tc_clampf(p->integral + err * dt, -4.0, 4.0);
+    let u = p->kp * err + p->ki * p->integral;
+    out->throttle = tc_sat(u);
+    out->brake = err < -0.5 ? tc_sat(-p->brake_gain * (err + 0.5)) : 0.0;
+    if (out->brake > 0.0) { p->integral = 0.0; }
+}
+// pure pursuit toward the world point (tx, tz); sets out->steer
+fn tc_pilot_steer_to(p: *TcPilot, v: *TcVehicle, tx: float, tz: float, out: *TcInput) {
+    let tl = tc_body_to_local(&v->body, tc_v3(tx, v->body.pos.y, tz));
+    let ld = tc_maxf(tc_sqrt(tl.x * tl.x + tl.z * tl.z), 0.5);
+    let eta = atan2(tl.z, tl.x);                                        // positive: target is to the right
+    let delta = atan(2.0 * v->wheelbase * sin(eta) / ld);               // wheel angle needed (positive = right)
+    let lock = v->spec.steer.max_angle * v->steer.scale;
+    out->steer = tc_clampf(delta / (lock * v->spec.steer.front_ratio), -1.0, 1.0);
+}
+fn tc_pilot_lookahead(p: *TcPilot, v: *TcVehicle) -> float { return p->lookahead_min + p->lookahead_gain * tc_absf(tc_vehicle_forward_speed(v)); }
+// drive to a point at the target speed
+fn tc_pilot_drive_to(p: *TcPilot, v: *TcVehicle, tx: float, tz: float, dt: float, out: *TcInput) {
+    tc_pilot_speed(p, v, dt, out);
+    tc_pilot_steer_to(p, v, tx, tz, out);
+}
+// follow a circle (cx, cz, radius); ccw = counter-clockwise seen from above (a left-hand circle)
+fn tc_pilot_circle(p: *TcPilot, v: *TcVehicle, cx: float, cz: float, radius: float, ccw: bool, dt: float, out: *TcInput) {
+    let dx = v->body.pos.x - cx; let dz = v->body.pos.z - cz;
+    let phi = atan2(-dz, dx);
+    let adv = tc_pilot_lookahead(p, v) / radius;
+    let phi2 = ccw ? phi + adv : phi - adv;
+    tc_pilot_speed(p, v, dt, out);
+    tc_pilot_steer_to(p, v, cx + radius * cos(phi2), cz - radius * sin(phi2), out);
+}

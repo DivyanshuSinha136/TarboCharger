@@ -1,0 +1,34 @@
+// TarboCharger 1.0.0 -- a modular car physics engine for KingCobra.        MIT License, (c) Divyanshu Sinha
+//
+//   import "tarbocharger.kc";                     // everything (flat names, all prefixed tc_ / Tc / TC_)
+//   import "tarbocharger/src/tire.kc" as tire;    // or just one module of the installed package (tire.tc_mf(...))
+//
+// Modules (src/): math vec curve surface body tire suspension engine clutch gearbox diff drivetrain brake aero steering assist
+//                 vehicle presets telemetry sim autopilot
+import "src/math.kc";
+import "src/vec.kc";
+import "src/curve.kc";
+import "src/surface.kc";
+import "src/body.kc";
+import "src/tire.kc";
+import "src/suspension.kc";
+import "src/engine.kc";
+import "src/clutch.kc";
+import "src/gearbox.kc";
+import "src/diff.kc";
+import "src/drivetrain.kc";
+import "src/brake.kc";
+import "src/aero.kc";
+import "src/steering.kc";
+import "src/assist.kc";
+import "src/vehicle.kc";
+import "src/presets.kc";
+import "src/telemetry.kc";
+import "src/sim.kc";
+import "src/autopilot.kc";
+
+var TC_VERSION: *u8 = "1.0.0";
+const TC_VERSION_MAJOR = 1;
+const TC_VERSION_MINOR = 0;
+const TC_VERSION_PATCH = 0;
+fn tc_version() -> *u8 { return TC_VERSION; }

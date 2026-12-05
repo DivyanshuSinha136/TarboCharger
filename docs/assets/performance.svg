@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" width="900" height="330" role="img" aria-label="Measured 0 to 100 km/h times for the five presets">
+<style>.l{font:600 14px Segoe UI,Arial,sans-serif;fill:#e8ecff}.v{font:700 14px Segoe UI,Arial,sans-serif;fill:#0b1020}.s{font:12px Segoe UI,Arial,sans-serif;fill:#8d99c9}
+.bar{transform-box:fill-box;transform-origin:left;animation:g 1.4s cubic-bezier(.2,.8,.2,1) both}@keyframes g{from{transform:scaleX(0)}}</style>
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#ff7a18"/><stop offset="1" stop-color="#ffd23f"/></linearGradient></defs>
+<rect width="900" height="330" rx="18" fill="#0b1020"/>
+<text x="30" y="38" class="l" style="font-size:17px">0–100 km/h, measured (flat asphalt, pilot-driven)</text>
+<g>
+<text x="30" y="85" class="l">Hatchback 1.4T FWD</text><rect class="bar" x="230" y="65" width="557" height="28" rx="6" fill="url(#g)"/><text x="777" y="85" text-anchor="end" class="v">9.29 s</text>
+<text x="30" y="136" class="l">Sports Coupe NA RWD</text><rect class="bar" x="230" y="116" width="352" height="28" rx="6" fill="url(#g)" style="animation-delay:.1s"/><text x="572" y="136" text-anchor="end" class="v">5.87 s</text>
+<text x="30" y="187" class="l">Rally 2.0T AWD</text><rect class="bar" x="230" y="167" width="326" height="28" rx="6" fill="url(#g)" style="animation-delay:.2s"/><text x="546" y="187" text-anchor="end" class="v">5.44 s</text>
+<text x="30" y="238" class="l">Muscle V8 SC RWD</text><rect class="bar" x="230" y="218" width="359" height="28" rx="6" fill="url(#g)" style="animation-delay:.3s"/><text x="579" y="238" text-anchor="end" class="v">5.99 s</text>
+<text x="30" y="289" class="l">Formula Open-Wheel</text><rect class="bar" x="230" y="269" width="294" height="28" rx="6" fill="url(#g)" style="animation-delay:.4s"/><text x="514" y="289" text-anchor="end" class="v">4.90 s</text>
+</g></svg>

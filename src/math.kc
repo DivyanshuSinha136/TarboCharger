@@ -1,0 +1,49 @@
+// TarboCharger -- math.kc : scalar helpers, constants and unit conversions.  SI units everywhere.
+var TC_PI: float = 3.14159265358979323846;
+var TC_TWO_PI: float = 6.28318530717958647692;
+var TC_HALF_PI: float = 1.57079632679489661923;
+var TC_G: float = 9.80665;
+var TC_AIR_DENSITY: float = 1.225;
+var TC_BIG: float = 1.0e30;
+
+fn tc_absf(x: float) -> float { return x < 0.0 ? -x : x; }
+fn tc_minf(a: float, b: float) -> float { return a < b ? a : b; }
+fn tc_maxf(a: float, b: float) -> float { return a > b ? a : b; }
+fn tc_clampf(x: float, lo: float, hi: float) -> float { if (x < lo) { return lo; } if (x > hi) { return hi; } return x; }
+fn tc_sat(x: float) -> float { return tc_clampf(x, 0.0, 1.0); }
+fn tc_signf(x: float) -> float { return x < 0.0 ? -1.0 : 1.0; }
+fn tc_sqrf(x: float) -> float { return x * x; }
+fn tc_sqrt(x: float) -> float { if (x <= 0.0) { return 0.0; } return fsqrt(x); }
+fn tc_lerp(a: float, b: float, t: float) -> float { return a + (b - a) * t; }
+fn tc_smoothstep(e0: float, e1: float, x: float) -> float {
+    if (e1 <= e0) { return x >= e1 ? 1.0 : 0.0; }
+    let t = tc_sat((x - e0) / (e1 - e0));
+    return t * t * (3.0 - 2.0 * t);
+}
+// move cur toward target by at most step
+fn tc_approach(cur: float, target: float, step: float) -> float {
+    if (cur < target) { return tc_minf(cur + step, target); }
+    return tc_maxf(cur - step, target);
+}
+// smooth sign: x/eps clamped to [-1, 1]
+fn tc_ssign(x: float, eps: float) -> float { return tc_clampf(x / eps, -1.0, 1.0); }
+// wrap an angle to [-pi, pi]
+fn tc_wrap_pi(a: float) -> float {
+    var x = fmod(a + TC_PI, TC_TWO_PI);
+    if (x < 0.0) { x += TC_TWO_PI; }
+    return x - TC_PI;
+}
+// first-order filter coefficient for time constant tau over dt (1 = instant)
+fn tc_filter_k(tau: float, dt: float) -> float { if (tau <= 1.0e-6) { return 1.0; } return 1.0 - exp(-dt / tau); }
+fn tc_isfinite(x: float) -> bool { return x == x && x < TC_BIG && x > -TC_BIG; }
+
+fn tc_deg_to_rad(d: float) -> float { return d * (TC_PI / 180.0); }
+fn tc_rad_to_deg(r: float) -> float { return r * (180.0 / TC_PI); }
+fn tc_rpm_to_rads(rpm: float) -> float { return rpm * (TC_TWO_PI / 60.0); }
+fn tc_rads_to_rpm(w: float) -> float { return w * (60.0 / TC_TWO_PI); }
+fn tc_ms_to_kph(v: float) -> float { return v * 3.6; }
+fn tc_kph_to_ms(v: float) -> float { return v / 3.6; }
+fn tc_ms_to_mph(v: float) -> float { return v * 2.2369362920544; }
+fn tc_mph_to_ms(v: float) -> float { return v / 2.2369362920544; }
+fn tc_hp_to_w(hp: float) -> float { return hp * 745.699872; }
+fn tc_w_to_hp(w: float) -> float { return w / 745.699872; }

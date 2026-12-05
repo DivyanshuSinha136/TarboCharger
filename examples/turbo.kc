@@ -1,0 +1,30 @@
+// The turbo model on its own: boost build-up (lag), wastegate and blow-off valve, at several fixed rpm.
+import "tarbocharger.kc";
+
+fn main() -> int {
+    var s: TcEngineSpec; tc_engine_default(&s);
+    tc_turbo_make(&s.turbo, 1.0, 0.8);
+    printf("%-8s %-10s %-10s %-10s\n", "rpm", "0.5 bar at", "peak bar", "torque");
+    var rpm = 2000.0;
+    while (rpm <= 6000.0) {
+        var e: TcEngine; tc_engine_init(&e, &s); e.omega = tc_rpm_to_rads(rpm);
+        var t50 = -1.0; var peak = 0.0; var tq = 0.0;
+        for (i in 0..8000) {
+            tq = tc_engine_torque(&s, &e, 1.0, 0.001); e.omega = tc_rpm_to_rads(rpm);
+            if (t50 < 0.0 && e.boost >= 0.5) { t50 = i as float * 0.001; }
+            if (e.boost > peak) { peak = e.boost; }
+        }
+        if (t50 < 0.0) { printf("%-8.0f %-10s %-10.2f %-8.0f Nm\n", rpm, "never", peak, tq); }
+        else { printf("%-8.0f %-8.2f s %-10.2f %-8.0f Nm\n", rpm, t50, peak, tq); }
+        rpm += 1000.0;
+    }
+    // lift off at 4500 rpm: the BOV opens and boost collapses
+    var e: TcEngine; tc_engine_init(&e, &s); e.omega = tc_rpm_to_rads(4500.0);
+    for (i in 0..5000) { tc_engine_torque(&s, &e, 1.0, 0.001); e.omega = tc_rpm_to_rads(4500.0); }
+    printf("\nfull boost %.2f bar; lifting off ...\n", e.boost);
+    for (i in 0..600) {
+        tc_engine_torque(&s, &e, 0.0, 0.001); e.omega = tc_rpm_to_rads(4500.0);
+        if (i % 100 == 0) { printf("  t=%.1f s  boost %.2f bar  BOV %s\n", i as float * 0.001, e.boost, e.bov_open ? "open" : "closed"); }
+    }
+    return 0;
+}

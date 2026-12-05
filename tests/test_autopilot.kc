@@ -1,0 +1,32 @@
+import "tarbocharger.kc";
+import "tcheck.kc";
+fn main() -> int {
+    var env: TcEnv; tc_env_default(&env); var sp: TcVehicleSpec; tc_preset_sports_rwd(&sp);
+    var v: TcVehicle; var inp: TcInput; var pl: TcPilot; var t: TcTelemetry;
+    // hold a target speed
+    tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); tc_input_zero(&inp); tc_pilot_init(&pl, 20.0);
+    for (i in 0..2500) { tc_pilot_drive_to(&pl, &v, v.body.pos.x + 80.0, 0.0, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck_near(tc_vehicle_forward_speed(&v), 20.0, 1.0, "cruise control holds the speed"); tcheck(tc_absf(v.body.pos.z) < 1.0, "pure pursuit keeps the line");
+    // slow down when the target drops
+    pl.target_speed = 8.0; for (i in 0..1500) { tc_pilot_drive_to(&pl, &v, v.body.pos.x + 80.0, 0.0, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck_near(tc_vehicle_forward_speed(&v), 8.0, 1.0, "brakes down to a lower target");
+    // reach a waypoint off to the side (a right-hand lane change)
+    tc_vehicle_init(&v, &sp, &env, 0.0, 0.0, 0.0); tc_pilot_init(&pl, 15.0);
+    for (i in 0..1500) { tc_pilot_drive_to(&pl, &v, 150.0, 20.0, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); }
+    tcheck(tc_absf(v.body.pos.z - 20.0) < 2.0 || v.body.pos.x > 100.0, "steers toward a waypoint on the right");
+    tcheck(v.body.pos.z > 5.0, "a point on the right (+Z) pulls the car right");
+    // follow circles in both directions
+    for (dir in 0..2) {
+        let ccw = dir == 0;
+        tc_vehicle_init(&v, &sp, &env, 40.0, 0.0, ccw ? TC_HALF_PI : -TC_HALF_PI); tc_pilot_init(&pl, 12.0);
+        var worst = 0.0;
+        for (i in 0..4000) {
+            tc_pilot_circle(&pl, &v, 0.0, 0.0, 40.0, ccw, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01);
+            let r = tc_sqrt(v.body.pos.x * v.body.pos.x + v.body.pos.z * v.body.pos.z);
+            if (i > 600 && tc_absf(r - 40.0) > worst) { worst = tc_absf(r - 40.0); }
+        }
+        tcheck(worst < 2.5, ccw ? "follows a counter-clockwise circle" : "follows a clockwise circle");
+        tc_telemetry_get(&v, &t); tcheck(ccw ? t.yaw_rate > 0.1 : t.yaw_rate < -0.1, "yaw rate sign matches the direction");
+    }
+    return tcheck_done();
+}

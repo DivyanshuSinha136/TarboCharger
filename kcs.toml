@@ -1,0 +1,25 @@
+# TarboCharger -- a modular car physics engine for KingCobra
+[package]
+name = "tarbocharger"
+version = "1.0.0"
+description = "TarboCharger: a modular, deterministic 3D car physics engine (turbo engine, drivetrain, Pacejka tires, raycast suspension, ABS/TC/ESC) in pure KingCobra"
+authors = ["Divyanshu Sinha"]
+license = "MIT"
+repository = "github.com/DivyanshuSinha136/tarbocharger"
+entry = "examples/accel.kc"
+kind = "exe"
+
+[build]
+include = ["."]
+warnings = ["all"]
+
+[profile.debug]
+opt = 0
+symbols = true
+
+[profile.release]
+opt = 1
+symbols = false
+
+[test]
+dir = "tests"

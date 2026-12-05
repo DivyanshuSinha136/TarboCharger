@@ -1,0 +1,92 @@
+// TarboCharger -- suspension.kc : raycast suspension (spring with progressive rate, bump/rebound dampers with a knee, bump stop,
+// anti-roll bar) and the wheel-to-ground ray cast. The wheel itself is massless; its load is the suspension force.
+import "math.kc";
+import "vec.kc";
+import "body.kc";
+import "surface.kc";
+
+struct TcSuspSpec {
+    spring_rate: float,        // N/m
+    spring_progressive: float, // N/m^3, adds k3*x^3 on top of the linear rate (x = compression from static)
+    bump_damp: float,          // N*s/m below the knee velocity, compression
+    rebound_damp: float,       // N*s/m below the knee velocity, extension
+    fast_bump: float,          // N*s/m above the knee
+    fast_rebound: float,
+    knee_vel: float,           // m/s
+    travel_bump: float,        // m from static ride height to the bump stop
+    travel_droop: float,       // m from static ride height to full extension
+    bumpstop_rate: float,      // N/m
+    bumpstop_damp: float,      // N*s/m while compressing into the stop
+    arb_rate: float,           // N/m of left/right travel difference (anti-roll bar)
+    toe: float,                // rad, positive = toe-in
+    mount_y: float,            // m above the CG where the suspension attaches to the chassis
+}
+struct TcSuspState {
+    len: float, prev_len: float,   // distance from the mount to the wheel centre
+    s_static: float, s_free: float, s_min: float, s_max: float,
+    force: float,                  // last normal load (N)
+    vel: float,                    // compression speed (m/s, positive = compressing)
+    compression: float,            // 0 at full droop .. 1 at the bump stop
+}
+fn tc_susp_default(s: *TcSuspSpec) {
+    s->spring_rate = 32000.0; s->spring_progressive = 3.0e5; s->bump_damp = 2200.0; s->rebound_damp = 3400.0;
+    s->fast_bump = 900.0; s->fast_rebound = 1400.0; s->knee_vel = 0.12; s->travel_bump = 0.08; s->travel_droop = 0.10;
+    s->bumpstop_rate = 250000.0; s->bumpstop_damp = 9000.0; s->arb_rate = 12000.0; s->toe = 0.0; s->mount_y = 0.05;
+}
+// derive lengths from the geometry and the corner's static load (spring preload makes this the equilibrium length)
+fn tc_susp_setup(s: *TcSuspSpec, st: *TcSuspState, cg_height: float, wheel_radius: float, static_load: float) {
+    st->s_static = cg_height + s->mount_y - wheel_radius;
+    st->s_free = st->s_static + static_load / s->spring_rate;
+    st->s_min = st->s_static - s->travel_bump;
+    st->s_max = st->s_static + s->travel_droop;
+    st->len = st->s_static; st->prev_len = st->s_static; st->force = static_load; st->vel = 0.0; st->compression = 0.0;
+}
+// load (N) from spring + damper + bump stop for suspension length `len`; updates the velocity estimate
+fn tc_susp_force(s: *TcSuspSpec, st: *TcSuspState, len: float, dt: float) -> float {
+    var v = dt > 0.0 ? (st->prev_len - len) / dt : 0.0;
+    v = tc_clampf(v, -6.0, 6.0);
+    st->vel = v; st->prev_len = len; st->len = len;
+    let x = st->s_free - len;
+    let xs = st->s_static - len;
+    var fs = s->spring_rate * x;
+    if (xs > 0.0) { fs += s->spring_progressive * xs * xs * xs; }
+    if (fs < 0.0) { fs = 0.0; }
+    var fd = 0.0;
+    let av = tc_absf(v);
+    if (v >= 0.0) { fd = s->bump_damp * tc_minf(av, s->knee_vel) + s->fast_bump * tc_maxf(av - s->knee_vel, 0.0); }
+    else { fd = -(s->rebound_damp * tc_minf(av, s->knee_vel) + s->fast_rebound * tc_maxf(av - s->knee_vel, 0.0)); }
+    var fb = 0.0;
+    if (len < st->s_min) { fb = s->bumpstop_rate * (st->s_min - len) + s->bumpstop_damp * tc_maxf(v, 0.0); }
+    st->compression = tc_sat((st->s_max - len) / (st->s_max - st->s_min));
+    return fs + fd + fb;
+}
+
+struct TcWheelContact {
+    hit: bool,
+    point: TcVec3,       // ground contact point (world)
+    normal: TcVec3,      // ground normal
+    surface: int,
+    len: float,          // suspension length (mount -> wheel centre), clamped to s_max when airborne
+}
+// cast from the mount point along the chassis' down axis; two refinement passes so slopes and heightfields converge
+fn tc_susp_raycast(g: *TcGround, b: *TcBody, mount_local: TcVec3, s_max: float, radius: float, out: *TcWheelContact) {
+    let mount = tc_body_to_world(b, mount_local);
+    let down = tc_body_dir_to_world(b, tc_v3(0.0, -1.0, 0.0));
+    var t = s_max + radius;
+    var gh: TcGroundHit;
+    var ok = true;
+    for (pass in 0..3) {
+        let p = tc_v3_madd(mount, down, t);
+        tc_ground_query(g, p.x, p.z, &gh);
+        let dn = tc_v3_dot(down, gh.normal);
+        if (dn > -0.05) { ok = false; break; }                      // ray (nearly) parallel to the ground
+        let gp = tc_v3(p.x, gh.height, p.z);
+        t = tc_v3_dot(tc_v3_sub(gp, mount), gh.normal) / dn;
+        t = tc_clampf(t, -0.5, 2.0 * (s_max + radius));
+    }
+    out->normal = gh.normal; out->surface = gh.surface;
+    out->point = tc_v3_madd(mount, down, t);
+    out->len = t - radius;
+    out->hit = ok && out->len <= s_max;
+    if (!out->hit) { out->len = s_max; }
+}

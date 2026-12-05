@@ -1,0 +1,26 @@
+// 100 -> 0 km/h braking distances: ABS on/off across road surfaces.
+import "tarbocharger.kc";
+
+fn stop(spec: *TcVehicleSpec, surface: int) -> float {
+    var env: TcEnv; tc_env_default(&env); tc_ground_flat(&env.ground, 0.0, surface);
+    var v: TcVehicle; tc_vehicle_init(&v, spec, &env, 0.0, 0.0, 0.0);
+    var inp: TcInput; tc_input_zero(&inp); var pl: TcPilot; tc_pilot_init(&pl, 100.0 / 3.6);
+    var n = 0;
+    while (tc_vehicle_forward_speed(&v) < 100.0 / 3.6 && n < 8000) { tc_pilot_drive_to(&pl, &v, v.body.pos.x + 60.0, 0.0, 0.01, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); n++; }
+    let x0 = v.body.pos.x;
+    tc_input_zero(&inp); inp.brake = 1.0; n = 0;
+    while (tc_vehicle_forward_speed(&v) > 0.3 && n < 6000) { tc_pilot_steer_to(&pl, &v, v.body.pos.x + 60.0, 0.0, &inp); tc_vehicle_step(&v, &inp, &env, 0.01); n++; }
+    return v.body.pos.x - x0;
+}
+fn main() -> int {
+    var sp: TcVehicleSpec; tc_preset_sports_rwd(&sp);
+    var env: TcEnv; tc_env_default(&env);
+    printf("%s, braking from ~100 km/h\n\n%-14s %10s %10s\n", sp.name, "surface", "ABS on", "ABS off");
+    for (s in 0..9) {
+        if (s == TC_SURF_ICE) { continue; }
+        sp.brakes.abs_enabled = true; let a = stop(&sp, s);
+        sp.brakes.abs_enabled = false; let b = stop(&sp, s);
+        printf("%-14s %8.1f m %8.1f m\n", tc_surface_name(&env.surfaces, s), a, b);
+    }
+    return 0;
+}
